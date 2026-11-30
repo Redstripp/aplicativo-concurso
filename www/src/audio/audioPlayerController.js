@@ -83,6 +83,83 @@
     log.secondsListened = Number((log.secondsListened + delta).toFixed(3));
   }
 
+  const MAX_TELEMETRY_QUEUE_SIZE = 500;
+  const TICK_COALESCE_TOLERANCE_SEC = 0.35;
+  const CRITICAL_TELEMETRY_TYPES = new Set([
+    'naturalEnded',
+    'audioFocusInterruption',
+    'manualSkipped',
+    'sleepTimerTriggered',
+    'pomodoroPhaseChanged'
+  ]);
+
+  /**
+   * Compacta a fila de telemetria nativa fundindo ticks contíguos do mesmo áudio/velocidade
+   * e controlando o crescimento máximo (preservando eventos críticos).
+   */
+  function compactTelemetryQueue(eventsArray, maxQueueSize = MAX_TELEMETRY_QUEUE_SIZE) {
+    if (!Array.isArray(eventsArray) || eventsArray.length === 0) {
+      return { events: [], coalescedCount: 0, droppedOverflowCount: 0 };
+    }
+    const sorted = eventsArray.slice().sort((a, b) => (Number(a && a.seqId) || 0) - (Number(b && b.seqId) || 0));
+    const merged = [];
+    let coalescedCount = 0;
+
+    for (const ev of sorted) {
+      if (!ev || !ev.type) continue;
+      const copy = Object.assign({}, ev);
+      if (copy.type === 'tick' && merged.length > 0) {
+        const prev = merged[merged.length - 1];
+        const incRate = Math.max(0.5, Number(copy.playbackRate) || 1);
+        const incDelta = Number(copy.endSec) - Number(copy.startSec);
+        const maxSingleStep = (1.15 * incRate) + 0.25;
+        if (
+          prev.type === 'tick' &&
+          prev.audioId === copy.audioId &&
+          Math.abs((Number(prev.playbackRate) || 1) - incRate) < 0.01 &&
+          Number(copy.startSec) >= 0 &&
+          Number(copy.endSec) >= Number(prev.endSec) &&
+          incDelta <= maxSingleStep &&
+          Math.abs(Number(copy.startSec) - Number(prev.endSec)) <= TICK_COALESCE_TOLERANCE_SEC
+        ) {
+          prev.endSec = Number(copy.endSec);
+          if (typeof copy.seqId === 'number') prev.seqId = copy.seqId;
+          if (copy.eventId) prev.eventId = copy.eventId;
+          if (copy.emittedAtMs) prev.emittedAtMs = copy.emittedAtMs;
+          prev.coalescedTicks = (Number(prev.coalescedTicks) || 1) + (Number(copy.coalescedTicks) || 1);
+          prev._mergedCount = (prev._mergedCount || 1) + 1;
+          coalescedCount++;
+          continue;
+        }
+      }
+      merged.push(copy);
+    }
+
+    const limit = Math.max(1, Number(maxQueueSize) || MAX_TELEMETRY_QUEUE_SIZE);
+    let droppedOverflowCount = 0;
+    let finalEvents = merged;
+    if (finalEvents.length > limit) {
+      let excess = finalEvents.length - limit;
+      const filtered = [];
+      for (const item of finalEvents) {
+        if (excess > 0 && !CRITICAL_TELEMETRY_TYPES.has(item.type)) {
+          excess--;
+          droppedOverflowCount++;
+          continue;
+        }
+        filtered.push(item);
+      }
+      if (filtered.length > limit) {
+        droppedOverflowCount += (filtered.length - limit);
+        finalEvents = filtered.slice(filtered.length - limit);
+      } else {
+        finalEvents = filtered;
+      }
+    }
+
+    return { events: finalEvents, coalescedCount, droppedOverflowCount };
+  }
+
   function createPlaybackSessionController({ state, onStateMutated }) {
     let interruptionSnapshot = null;
 
@@ -111,8 +188,10 @@
         const audio = state.audios.find(a => a.id === event.audioId);
         if (audio) {
           const rate = Number(event.playbackRate) || state.playbackState.playbackRate || 1.0;
+          const coalescedSteps = Math.max(1, Number(event.coalescedTicks) || 1);
+          const maxWallStep = coalescedSteps > 1 ? (coalescedSteps * 1.15) : 1.05;
           const prevUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], audio.duration);
-          audio.listenedIntervals = StudyEngine.recordPlaybackTick(audio.listenedIntervals || [], event.startSec, event.endSec, rate);
+          audio.listenedIntervals = StudyEngine.recordPlaybackTick(audio.listenedIntervals || [], event.startSec, event.endSec, rate, maxWallStep);
           const newUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals, audio.duration);
 
           // Alimenta estatísticas diárias/semanais/mensais no Android usando apenas delta único (zero duplicação!)
@@ -366,23 +445,45 @@
       return { resumed: true, audioId: audio.id, resumedFromSec: resumedFrom, status: audio.status };
     }
 
-    function syncQueuedNativeEvents(eventsArray) {
+    function syncQueuedNativeEvents(eventsArray, options = {}) {
       if (!Array.isArray(eventsArray)) {
-        return { processedCount: 0, skippedDuplicatesCount: 0, maxAckSeqId: state.playbackState.lastProcessedNativeSeqId || 0, results: [] };
+        return { processedCount: 0, skippedDuplicatesCount: 0, coalescedCount: 0, compactedEventsCount: 0, droppedOverflowCount: 0, maxAckSeqId: state.playbackState.lastProcessedNativeSeqId || 0, results: [] };
       }
-      const sorted = eventsArray.slice().sort((a, b) => (Number(a.seqId) || 0) - (Number(b.seqId) || 0));
+      const lastSeq = state.playbackState.lastProcessedNativeSeqId || 0;
+      const sorted = eventsArray.slice().sort((a, b) => (Number(a && a.seqId) || 0) - (Number(b && b.seqId) || 0));
+      const freshEvents = [];
       const results = [];
       let processedCount = 0;
       let skippedDuplicatesCount = 0;
 
       for (const ev of sorted) {
-        const res = processTelemetryEvent(ev);
-        results.push(res);
-        if (res.skippedDuplicate) skippedDuplicatesCount++;
-        else if (res.handled) processedCount++;
+        if (ev && typeof ev.seqId === 'number' && ev.seqId <= lastSeq) {
+          const dupRes = processTelemetryEvent(ev);
+          results.push(dupRes);
+          if (dupRes.skippedDuplicate) skippedDuplicatesCount++;
+        } else {
+          freshEvents.push(ev);
+        }
       }
 
-      return { processedCount, skippedDuplicatesCount, maxAckSeqId: state.playbackState.lastProcessedNativeSeqId || 0, results };
+      const compacted = compactTelemetryQueue(freshEvents, options.maxQueueSize || MAX_TELEMETRY_QUEUE_SIZE);
+      for (const ev of compacted.events) {
+        const mergedWeight = Number(ev._mergedCount) || 1;
+        const res = processTelemetryEvent(ev);
+        results.push(res);
+        if (res.skippedDuplicate) skippedDuplicatesCount += mergedWeight;
+        else if (res.handled) processedCount += mergedWeight;
+      }
+
+      return {
+        processedCount,
+        skippedDuplicatesCount,
+        coalescedCount: compacted.coalescedCount,
+        compactedEventsCount: compacted.events.length,
+        droppedOverflowCount: compacted.droppedOverflowCount,
+        maxAckSeqId: state.playbackState.lastProcessedNativeSeqId || 0,
+        results
+      };
     }
 
     async function syncWithTransactionalAck({ fetchPendingEventsFn, persistStateFn, acknowledgeNativeEventsFn, fetchSnapshotFn }) {
@@ -511,15 +612,39 @@
         return { ok: false, errorCode: 'MEDIA_CONTROLLER_UNAVAILABLE', error: 'Plugin nativo de áudio indisponível.' };
       }
 
+      const maxControllerRetries = Math.max(0, Number(arguments[0] && arguments[0].maxControllerRetries != null ? arguments[0].maxControllerRetries : 2));
+      const retryDelayMs = Math.max(0, Number(arguments[0] && arguments[0].retryDelayMs != null ? arguments[0].retryDelayMs : 150));
+
+      async function waitMs(ms) {
+        if (ms <= 0) return;
+        await new Promise(resolve => setTimeout(resolve, ms));
+      }
+
       let snapshot = null;
       if (typeof nativePlugin.getPlaybackSnapshot === 'function') {
-        try {
-          snapshot = await nativePlugin.getPlaybackSnapshot();
-        } catch (snapErr) {
+        let lastSnapErr = null;
+        for (let attempt = 0; attempt <= maxControllerRetries; attempt++) {
+          try {
+            const candidate = await nativePlugin.getPlaybackSnapshot();
+            if (candidate && candidate.available === false && attempt < maxControllerRetries) {
+              await waitMs(retryDelayMs);
+              continue;
+            }
+            snapshot = candidate;
+            lastSnapErr = null;
+            break;
+          } catch (snapErr) {
+            lastSnapErr = snapErr;
+            if (attempt < maxControllerRetries) {
+              await waitMs(retryDelayMs);
+            }
+          }
+        }
+        if (lastSnapErr) {
           return {
             ok: false,
             errorCode: 'MEDIA_CONTROLLER_UNAVAILABLE',
-            error: 'Falha ao conectar ao MediaController: ' + (snapErr && snapErr.message ? snapErr.message : String(snapErr))
+            error: 'Falha ao conectar ao MediaController: ' + (lastSnapErr && lastSnapErr.message ? lastSnapErr.message : String(lastSnapErr))
           };
         }
       }
@@ -699,6 +824,8 @@
 
   return {
     PLATFORM_AUDIO_CAPABILITIES,
+    MAX_TELEMETRY_QUEUE_SIZE,
+    compactTelemetryQueue,
     recordDailyStudyDelta,
     createPlaybackSessionController,
     createSessionRecoveryCoordinator

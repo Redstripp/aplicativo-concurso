@@ -155,15 +155,47 @@
     return 'mp3';
   }
 
+  const SAFE_STORAGE_ID_REGEX = /^[A-Za-z0-9._-]{1,128}$/;
+  const ALLOWED_TX_ROOTS = ['audios/', 'restore_tx/', 'restore_staging/', 'restore_backup/', 'audios_quarantine/'];
+
+  function validateSafeStorageId(id, label = 'audioId') {
+    if (typeof id !== 'string') {
+      throw new Error(`${label} inválido: deve ser texto.`);
+    }
+    const clean = id.trim();
+    if (!SAFE_STORAGE_ID_REGEX.test(clean) || clean === '.' || clean === '..' || clean === '__proto__' || clean === 'constructor' || clean === 'prototype') {
+      throw new Error(`${label} inseguro ou inválido: "${id}"`);
+    }
+    return clean;
+  }
+
+  function validateSafeRelativeStoragePath(relPath, allowedRoots = ['audios/']) {
+    const p = String(relPath || '').trim();
+    if (!p || p.includes('..') || p.includes('\\') || p.startsWith('/') || p.includes('\0')) {
+      throw new Error(`Caminho de armazenamento inseguro (path traversal bloqueado): "${relPath}"`);
+    }
+    const okRoot = allowedRoots.some(root => p.startsWith(root) && p.length > root.length);
+    if (!okRoot) {
+      throw new Error(`Caminho fora dos diretórios permitidos: "${relPath}"`);
+    }
+    return p;
+  }
+
   function buildRelativeAudioPath(audioId, originalFileName, mimeType) {
-    return `audios/${audioId}.${sanitizeExtension(originalFileName, mimeType)}`;
+    const safeId = validateSafeStorageId(audioId, 'audioId');
+    return `audios/${safeId}.${sanitizeExtension(originalFileName, mimeType)}`;
   }
 
   function binaryToBase64(blobOrBuffer) {
     if (typeof Buffer !== 'undefined') {
       if (Buffer.isBuffer(blobOrBuffer)) return Promise.resolve(blobOrBuffer.toString('base64'));
       if (blobOrBuffer instanceof ArrayBuffer) return Promise.resolve(Buffer.from(blobOrBuffer).toString('base64'));
-      if (blobOrBuffer && blobOrBuffer.buffer instanceof ArrayBuffer) return Promise.resolve(Buffer.from(blobOrBuffer.buffer).toString('base64'));
+      if (ArrayBuffer.isView(blobOrBuffer)) {
+        return Promise.resolve(Buffer.from(blobOrBuffer.buffer, blobOrBuffer.byteOffset, blobOrBuffer.byteLength).toString('base64'));
+      }
+      if (blobOrBuffer && blobOrBuffer.buffer instanceof ArrayBuffer) {
+        return Promise.resolve(Buffer.from(blobOrBuffer.buffer, blobOrBuffer.byteOffset || 0, blobOrBuffer.byteLength || blobOrBuffer.buffer.byteLength).toString('base64'));
+      }
     }
     if (typeof FileReader !== 'undefined' && typeof Blob !== 'undefined' && blobOrBuffer instanceof Blob) {
       return new Promise((resolve, reject) => {
@@ -193,17 +225,53 @@
     return new Blob([u8arr], { type: mimeType });
   }
 
-  async function requestPersistentStorage() {
+  function createPersistenceUnavailableError(message) {
+    const err = new Error(message || 'Armazenamento persistente durável indisponível neste ambiente.');
+    err.name = 'PersistenceUnavailableError';
+    err.code = 'PERSISTENCE_UNAVAILABLE';
+    return err;
+  }
+
+  async function checkDurablePersistenceAvailable(options = {}) {
+    const cap = getCapacitorEnv(options.capacitorEnv);
+    const target = resolvePlatformStorageTarget(cap);
+    if (target.mode === 'native') {
+      if (cap && cap.Plugins && cap.Plugins.Filesystem) {
+        return { available: true, durable: true, backend: 'capacitor_filesystem', reason: 'Armazenamento nativo privado disponível.' };
+      }
+      return { available: false, durable: false, backend: 'none', reason: 'Plugin Capacitor Filesystem indisponível no ambiente nativo.' };
+    }
+    const db = await openDB();
+    if (db) {
+      return { available: true, durable: true, backend: 'indexeddb', reason: 'IndexedDB persistente disponível.' };
+    }
+    return { available: false, durable: false, backend: 'none', reason: 'Nenhum armazenamento durável (Filesystem ou IndexedDB) está disponível.' };
+  }
+
+  async function requestPersistentStorage(options = {}) {
+    const cap = getCapacitorEnv(options.capacitorEnv);
+    const target = resolvePlatformStorageTarget(cap);
+    if (target.mode === 'native') {
+      if (cap && cap.Plugins && cap.Plugins.Filesystem) {
+        return { granted: true, durable: true, mode: 'capacitor_filesystem' };
+      }
+      return { granted: false, durable: false, mode: 'unavailable', error: 'Plugin Capacitor Filesystem indisponível.' };
+    }
     try {
       if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.persist === 'function') {
         const already = typeof navigator.storage.persisted === 'function' ? await navigator.storage.persisted() : false;
-        if (already) return { granted: true, alreadyPersisted: true, mode: 'navigator.storage' };
-        return { granted: Boolean(await navigator.storage.persist()), alreadyPersisted: false, mode: 'navigator.storage' };
+        if (already) return { granted: true, durable: true, alreadyPersisted: true, mode: 'navigator.storage' };
+        const granted = Boolean(await navigator.storage.persist());
+        return { granted, durable: granted, alreadyPersisted: false, mode: 'navigator.storage' };
       }
     } catch (err) {
-      return { granted: false, error: err.message, mode: 'error' };
+      return { granted: false, durable: false, error: err.message, mode: 'error' };
     }
-    return { granted: true, mode: 'native_or_fallback' };
+    const db = await openDB();
+    if (db) {
+      return { granted: false, durable: true, mode: 'indexeddb_best_effort', reason: 'API navigator.storage.persist indisponível; usando IndexedDB em modo best-effort.' };
+    }
+    return { granted: false, durable: false, mode: 'unavailable', reason: 'Armazenamento persistente durável indisponível neste ambiente.' };
   }
 
   async function checkStorageCapacity(requiredBytes = 0, safetyMarginBytes = 5 * 1024 * 1024) {
@@ -266,17 +334,9 @@
     });
   }
 
-  async function saveState(state) {
-    let savedToLocalStorage = false;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(state));
-        savedToLocalStorage = true;
-      }
-    } catch (e) {
-      savedToLocalStorage = false;
-    }
-
+  async function saveState(state, options = {}) {
+    const requireDurable = Boolean(options && options.requireDurable);
+    const serializedState = JSON.stringify(state);
     const db = await openDB();
     if (db) {
       return new Promise((resolve) => {
@@ -284,37 +344,49 @@
           const tx = db.transaction([STATE_STORE], 'readwrite');
           tx.objectStore(STATE_STORE).put(state, 'main');
           tx.oncomplete = () => {
-            memoryState = JSON.parse(JSON.stringify(state));
-            resolve({ ok: true, backend: 'indexeddb' });
+            try {
+              if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(FALLBACK_LS_KEY, serializedState);
+              }
+            } catch (e) {}
+            memoryState = JSON.parse(serializedState);
+            resolve({ ok: true, durable: true, isPersistent: true, backend: 'indexeddb' });
           };
           tx.onerror = (ev) => {
             const err = ev && ev.target && ev.target.error;
             resolve({
               ok: false,
+              durable: false,
+              isPersistent: false,
               errorType: err && err.name === 'QuotaExceededError' ? 'QuotaExceededError' : 'StorageWriteError',
               error: err ? err.message : 'Falha ao gravar estado no IndexedDB.'
             });
           };
         } catch (e) {
-          resolve({ ok: false, errorType: e.name || 'Error', error: e.message });
+          resolve({ ok: false, durable: false, isPersistent: false, errorType: e.name || 'Error', error: e.message });
         }
       });
     }
 
-    if (savedToLocalStorage) {
-      memoryState = JSON.parse(JSON.stringify(state));
-      return { ok: true, backend: 'localstorage_fallback' };
-    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FALLBACK_LS_KEY, serializedState);
+        memoryState = JSON.parse(serializedState);
+        return { ok: true, durable: true, isPersistent: true, backend: 'localstorage_fallback' };
+      }
+    } catch (e) {}
 
-    if (allowMemoryFallbackForTests) {
+    if (allowMemoryFallbackForTests && !requireDurable) {
       memoryState = JSON.parse(JSON.stringify(state));
-      return { ok: true, backend: 'memory_test_only' };
+      return { ok: true, durable: false, isPersistent: false, backend: 'memory_test_only' };
     }
 
     return {
       ok: false,
+      durable: false,
+      isPersistent: false,
       errorType: 'PersistenceUnavailableError',
-      error: 'Armazenamento persistente indisponível (IndexedDB e localStorage falharam).'
+      error: 'Armazenamento persistente durável indisponível (IndexedDB e localStorage falharam).'
     };
   }
 
@@ -341,6 +413,11 @@
   }
 
   async function saveAudioBlob(audioId, blobOrBuffer, options = {}) {
+    const safeId = validateSafeStorageId(audioId, 'audioId');
+    audioId = safeId;
+    if (options && options.relativePath) {
+      options = Object.assign({}, options, { relativePath: validateSafeRelativeStoragePath(options.relativePath, ['audios/']) });
+    }
     const sizeBytes = getBinarySize(blobOrBuffer);
     const safetyMargin = options.safetyMarginBytes !== undefined ? options.safetyMarginBytes : 1024 * 1024;
     const capacity = await checkStorageCapacity(sizeBytes, safetyMargin);
@@ -355,7 +432,12 @@
     const target = resolvePlatformStorageTarget(cap);
     const relativePath = options.relativePath || buildRelativeAudioPath(audioId, options.originalFileName, options.mimeType);
 
-    if (target.mode === 'native' && cap && cap.Plugins && cap.Plugins.Filesystem) {
+    const requireDurable = Boolean(options && options.requireDurable);
+
+    if (target.mode === 'native') {
+      if (!cap || !cap.Plugins || !cap.Plugins.Filesystem) {
+        throw createPersistenceUnavailableError('Plugin Capacitor Filesystem indisponível no ambiente nativo para gravar o áudio.');
+      }
       const base64Data = await binaryToBase64(blobOrBuffer);
       await cap.Plugins.Filesystem.writeFile({
         path: relativePath,
@@ -364,7 +446,7 @@
         recursive: true
       });
       lruSet(audioId, blobOrBuffer);
-      return { ok: true, backend: 'capacitor_filesystem', relativePath, storageUri: `${target.directory}://${relativePath}`, platformTarget: target };
+      return { ok: true, durable: true, isPersistent: true, backend: 'capacitor_filesystem', relativePath, storageUri: `${target.directory}://${relativePath}`, platformTarget: target };
     }
 
     const db = await openDB();
@@ -375,7 +457,7 @@
           tx.objectStore(AUDIO_BLOBS_STORE).put(blobOrBuffer, audioId);
           tx.oncomplete = () => {
             lruSet(audioId, blobOrBuffer);
-            resolve({ ok: true, backend: 'indexeddb', relativePath, storageUri: `idb://${AUDIO_BLOBS_STORE}/${audioId}`, platformTarget: target });
+            resolve({ ok: true, durable: true, isPersistent: true, backend: 'indexeddb', relativePath, storageUri: `idb://${AUDIO_BLOBS_STORE}/${audioId}`, platformTarget: target });
           };
           tx.onerror = (ev) => {
             lruDelete(audioId);
@@ -385,16 +467,20 @@
       });
     }
 
-    if (allowMemoryFallbackForTests) {
+    if (allowMemoryFallbackForTests && !requireDurable) {
       testOnlyMemoryBlobs.set(audioId, blobOrBuffer);
       lruSet(audioId, blobOrBuffer);
-      return { ok: true, backend: 'memory_test_only', relativePath, storageUri: `memory://${relativePath}`, platformTarget: target };
+      return { ok: true, durable: false, isPersistent: false, backend: 'memory_test_only', relativePath, storageUri: `memory://${relativePath}`, platformTarget: target };
     }
 
-    throw new Error('Armazenamento persistente indisponível para gravar o arquivo de áudio.');
+    throw createPersistenceUnavailableError('Armazenamento persistente durável indisponível para gravar o arquivo de áudio.');
   }
 
   async function getAudioBlob(audioId, options = {}) {
+    validateSafeStorageId(audioId, 'audioId');
+    if (options && options.relativePath) {
+      options = Object.assign({}, options, { relativePath: validateSafeRelativeStoragePath(options.relativePath, ['audios/']) });
+    }
     const cached = lruGet(audioId);
     if (cached) return cached;
 
@@ -443,22 +529,36 @@
   }
 
   async function deleteAudioBlob(audioId, options = {}) {
+    validateSafeStorageId(audioId, 'audioId');
+    if (options && options.relativePath) {
+      options = Object.assign({}, options, { relativePath: validateSafeRelativeStoragePath(options.relativePath, ['audios/']) });
+    }
     lruDelete(audioId);
     testOnlyMemoryBlobs.delete(audioId);
     const cap = getCapacitorEnv(options.capacitorEnv);
     const target = resolvePlatformStorageTarget(cap);
 
-    if (target.mode === 'native' && cap && cap.Plugins && cap.Plugins.Filesystem && options.relativePath) {
-      try {
-        await cap.Plugins.Filesystem.deleteFile({ path: options.relativePath, directory: target.directory });
-        return { ok: true, backend: 'capacitor_filesystem' };
-      } catch (e) {
-        return { ok: false, backend: 'capacitor_filesystem', error: e.message };
+    if (target.mode === 'native') {
+      if (!cap || !cap.Plugins || !cap.Plugins.Filesystem) {
+        return { ok: false, durable: false, errorType: 'PersistenceUnavailableError', error: 'Plugin Capacitor Filesystem indisponível para excluir o arquivo.' };
+      }
+      if (options.relativePath) {
+        try {
+          await cap.Plugins.Filesystem.deleteFile({ path: options.relativePath, directory: target.directory });
+          return { ok: true, durable: true, backend: 'capacitor_filesystem' };
+        } catch (e) {
+          return { ok: false, durable: false, backend: 'capacitor_filesystem', error: e.message };
+        }
       }
     }
 
     const db = await openDB();
-    if (!db) return { ok: true, backend: 'memory_or_none' };
+    if (!db) {
+      if (allowMemoryFallbackForTests && !(options && options.requireDurable)) {
+        return { ok: true, durable: false, backend: 'memory_test_only' };
+      }
+      return { ok: false, durable: false, errorType: 'PersistenceUnavailableError', error: 'Armazenamento persistente durável indisponível para excluir o arquivo.' };
+    }
     return new Promise((resolve) => {
       try {
         const tx = db.transaction([AUDIO_BLOBS_STORE], 'readwrite');
@@ -527,13 +627,32 @@
       return new TextDecoder().decode(bytes);
     }
 
+    async function copyVerifyAndDelete(fromPath, toPath) {
+      const res = await fsPlugin.readFile({ path: fromPath, directory });
+      if (!res || typeof res.data !== "string" || res.data.length === 0) {
+        throw new Error("Origem vazia ou ilegível durante fallback de renomeação: " + fromPath);
+      }
+      await fsPlugin.writeFile({ path: toPath, data: res.data, directory, recursive: true });
+      const verify = await fsPlugin.readFile({ path: toPath, directory });
+      if (!verify || verify.data !== res.data) {
+        throw new Error("Verificação pós-cópia falhou no destino: " + toPath);
+      }
+      await fsPlugin.deleteFile({ path: fromPath, directory });
+      lruClear();
+    }
+
     return {
       backend: "capacitor_filesystem",
       directory,
       supportsPerFileAtomicRename: typeof fsPlugin.rename === "function",
+      invalidateCache() {
+        lruClear();
+      },
       async writeBinary(relPath, binary) {
+        const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
         const b64 = await binaryToBase64(binary);
-        await fsPlugin.writeFile({ path: relPath, data: b64, directory, recursive: true });
+        await fsPlugin.writeFile({ path: safePath, data: b64, directory, recursive: true });
+        lruClear();
         return { ok: true, path: relPath };
       },
       async readBinary(relPath, mimeType = "application/octet-stream") {
@@ -546,7 +665,8 @@
         }
       },
       async writeText(relPath, text) {
-        await fsPlugin.writeFile({ path: relPath, data: utf8ToBase64(String(text)), directory, recursive: true });
+        const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
+        await fsPlugin.writeFile({ path: safePath, data: utf8ToBase64(String(text)), directory, recursive: true });
         return { ok: true, path: relPath };
       },
       async readText(relPath) {
@@ -560,13 +680,17 @@
       },
       async deleteFile(relPath) {
         try {
-          await fsPlugin.deleteFile({ path: relPath, directory });
+          const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
+          await fsPlugin.deleteFile({ path: safePath, directory });
+          lruClear();
           return { ok: true };
         } catch (e) {
           return { ok: false, error: e.message };
         }
       },
       async renameFileAtomic(fromPath, toPath) {
+        fromPath = validateSafeRelativeStoragePath(fromPath, ALLOWED_TX_ROOTS);
+        toPath = validateSafeRelativeStoragePath(toPath, ALLOWED_TX_ROOTS);
         if (typeof fsPlugin.rename === "function") {
           try {
             const slashIdx = toPath.lastIndexOf("/");
@@ -574,22 +698,20 @@
               try { await fsPlugin.mkdir({ path: toPath.slice(0, slashIdx), directory, recursive: true }); } catch (mkErr) {}
             }
             await fsPlugin.rename({ from: fromPath, to: toPath, directory, toDirectory: directory });
+            lruClear();
             return { ok: true, atomicPerFile: true };
           } catch (renameErr) {
-            const res = await fsPlugin.readFile({ path: fromPath, directory });
-            await fsPlugin.writeFile({ path: toPath, data: res.data, directory, recursive: true });
-            await fsPlugin.deleteFile({ path: fromPath, directory });
+            await copyVerifyAndDelete(fromPath, toPath);
             return { ok: true, atomicPerFile: false, fallbackReason: renameErr.message };
           }
         }
-        const res = await fsPlugin.readFile({ path: fromPath, directory });
-        await fsPlugin.writeFile({ path: toPath, data: res.data, directory, recursive: true });
-        await fsPlugin.deleteFile({ path: fromPath, directory });
+        await copyVerifyAndDelete(fromPath, toPath);
         return { ok: true, atomicPerFile: false };
       },
       async removeDir(dirPath) {
         try {
           await fsPlugin.rmdir({ path: dirPath, directory, recursive: true });
+          lruClear();
           return { ok: true };
         } catch (e) {
           return { ok: false, error: e.message };
@@ -770,11 +892,15 @@
   return {
     PLATFORM_STORAGE_SPEC,
     resolvePlatformStorageTarget,
+    validateSafeStorageId,
+    validateSafeRelativeStoragePath,
     buildRelativeAudioPath,
     binaryToBase64,
     base64ToBinary,
     setMemoryBackendAllowedForTests,
     getRamCacheStats: () => ({ itemsCount: lruAudioCache.size, totalBytes: lruTotalBytes, maxItems: MAX_RAM_CACHE_ITEMS, maxBytes: MAX_RAM_CACHE_BYTES }),
+    clearRamCache: lruClear,
+    checkDurablePersistenceAvailable,
     requestPersistentStorage,
     checkStorageCapacity,
     setSimulatedQuotaLimitForTests,

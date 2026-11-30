@@ -262,8 +262,10 @@ async function runAsyncTest(code, title, fn) {
       confirmedByUser: true,
       hasExistingData: false,
       checkCapacityFn: (bytes) => LocalDB.checkStorageCapacity(bytes, 1024),
-      clearAllDataFn: () => LocalDB.clearAllData(),
-      saveAudioBlobFn: (id, bin) => LocalDB.saveAudioBlob(id, bin, { safetyMarginBytes: 1024 })
+      getAudioBlobFn: (id, meta) => LocalDB.getAudioBlob(id, meta),
+      saveAudioBlobFn: (id, bin, meta) => LocalDB.saveAudioBlob(id, bin, Object.assign({ safetyMarginBytes: 1024 }, meta || {})),
+      deleteAudioBlobFn: (id, meta) => LocalDB.deleteAudioBlob(id, meta),
+      saveStateFn: (st) => LocalDB.saveState(st)
     });
 
     assert.strictEqual(confirmedRestore.ok, true);
@@ -271,7 +273,18 @@ async function runAsyncTest(code, title, fn) {
     assert.strictEqual(confirmedRestore.restoredState.subjects[0].name, 'Direito Constitucional');
 
     const restoredBinary = await LocalDB.getAudioBlob('aud_art5');
-    assert.strictEqual(restoredBinary.toString('utf-8'), 'FAKE_MP3_BINARY_PAYLOAD_FOR_BACKUP_TEST');
+    assert.ok(restoredBinary !== null && restoredBinary !== undefined, 'Binário restaurado não pode ser nulo');
+    let restoredText = '';
+    if (Buffer.isBuffer(restoredBinary)) {
+      restoredText = restoredBinary.toString('utf-8');
+    } else if (restoredBinary instanceof Uint8Array) {
+      restoredText = Buffer.from(restoredBinary.buffer, restoredBinary.byteOffset, restoredBinary.byteLength).toString('utf-8');
+    } else if (typeof restoredBinary.text === 'function') {
+      restoredText = await restoredBinary.text();
+    } else if (typeof restoredBinary.arrayBuffer === 'function') {
+      restoredText = Buffer.from(await restoredBinary.arrayBuffer()).toString('utf-8');
+    }
+    assert.strictEqual(restoredText, 'FAKE_MP3_BINARY_PAYLOAD_FOR_BACKUP_TEST');
   });
 
   console.log('\n================================================================================');

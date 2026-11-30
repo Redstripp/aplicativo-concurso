@@ -120,12 +120,28 @@
       });
     }
 
-    function getCoverHtml(coverImage, color, titleText) {
-      if (coverImage) {
-        return `<img class="album-cover-img" src="${coverImage}" alt="Capa">`;
+    function sanitizeColor(color, fallback = '#71717a') {
+      const c = String(color || '').trim();
+      return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c) ? c : fallback;
+    }
+
+    function sanitizeCoverDataUrl(url) {
+      if (typeof url !== 'string') return null;
+      const trimmed = url.trim();
+      if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+        return trimmed;
       }
+      return null;
+    }
+
+    function getCoverHtml(coverImage, color, titleText) {
+      const safeCover = sanitizeCoverDataUrl(coverImage);
+      if (safeCover) {
+        return `<img class="album-cover-img" src="${escapeHtml(safeCover)}" alt="Capa">`;
+      }
+      const safeColor = sanitizeColor(color, '#71717a');
       const initials = String(titleText || 'M').trim().slice(0, 2).toUpperCase();
-      return `<div class="album-cover-fallback" style="background: linear-gradient(135deg, ${color || '#71717a'}, #111827);">${escapeHtml(initials)}</div>`;
+      return `<div class="album-cover-fallback" style="background: linear-gradient(135deg, ${safeColor}, #111827);">${escapeHtml(initials)}</div>`;
     }
 
     /* =========================================================================
@@ -214,7 +230,7 @@
     }
 
     function escapeHtml(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function getLocalDateISO(dateObj = new Date()) {
@@ -600,14 +616,14 @@
         <div class="srs-row">
           <div style="min-width:0; flex:1;">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <span class="badge badge-pending">${item.stageLabel}</span>
+              <span class="badge badge-pending">${escapeHtml(item.stageLabel)}</span>
               <strong style="font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(item.audio.customName)}</strong>
             </div>
             <span style="font-size:11px; color:var(--text-secondary);">${escapeHtml(item.subjectName)}${item.audio.lastRecallNote ? ' • Nota: ' + escapeHtml(item.audio.lastRecallNote) : ''}</span>
           </div>
           <div style="display:flex; gap:6px; shrink:0;">
-            <button type="button" data-srs-play="${item.audio.id}" class="btn-primary" style="padding:5px 10px; font-size:11px;">▶ Ouvir</button>
-            <button type="button" data-srs-done="${item.audio.id}" class="btn-secondary" style="padding:5px 10px; font-size:11px;">✓ Revisado</button>
+            <button type="button" data-srs-play="${escapeHtml(item.audio.id)}" class="btn-primary" style="padding:5px 10px; font-size:11px;">▶ Ouvir</button>
+            <button type="button" data-srs-done="${escapeHtml(item.audio.id)}" class="btn-secondary" style="padding:5px 10px; font-size:11px;">✓ Revisado</button>
           </div>
         </div>
       `).join('');
@@ -639,7 +655,7 @@
       const card = document.createElement('div');
       card.className = 'subject-today-card';
       const badgeClass = prog.statusCode === 'completed' ? 'badge-success' : prog.statusCode === 'in_progress' ? 'badge-progress' : prog.statusCode === 'pending' ? 'badge-pending' : 'badge-neutral';
-      const schedInfo = !isTodayCard && prog.scheduledDays ? `<span style="font-size:11px; color:var(--amber); display:block;">Dia: ${prog.scheduledDays.join(', ')}</span>` : '';
+      const schedInfo = !isTodayCard && prog.scheduledDays ? `<span style="font-size:11px; color:var(--amber); display:block;">Dia: ${escapeHtml(prog.scheduledDays.join(', '))}</span>` : '';
 
       card.innerHTML = `
         <div class="subject-today-top">
@@ -647,7 +663,7 @@
           <div style="flex:1; min-width:0;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
               <h4 style="font-size:14px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(prog.subjectName)}</h4>
-              <span class="badge ${badgeClass}">${prog.statusLabel}</span>
+              <span class="badge ${badgeClass}">${escapeHtml(prog.statusLabel)}</span>
             </div>
             <p style="font-size:11px; color:var(--text-secondary);">Ciclo #${prog.currentCycleNumber} • ${prog.completed} de ${prog.total} áudios</p>
             ${schedInfo}
@@ -661,13 +677,13 @@
           <div class="progress-track"><div class="progress-fill" style="width:${prog.percentage}%"></div></div>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; padding-top:6px; border-top:1px solid var(--border-subtle);">
-          <button type="button" data-open-subject="${prog.subjectId}" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Abrir Playlist</button>
+          <button type="button" data-open-subject="${escapeHtml(prog.subjectId)}" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Abrir Playlist</button>
           ${
             prog.canStartNewCycle
-              ? `<button type="button" data-start-cycle="${prog.subjectId}" class="btn-primary" style="padding:6px 12px; font-size:11px; background:var(--amber);">Iniciar Novo Ciclo</button>`
+              ? `<button type="button" data-start-cycle="${escapeHtml(prog.subjectId)}" class="btn-primary" style="padding:6px 12px; font-size:11px; background:var(--amber);">Iniciar Novo Ciclo</button>`
               : prog.total > 0
-                ? `<button type="button" data-play-subject="${prog.subjectId}" class="btn-primary" style="padding:6px 12px; font-size:11px;">▶ Ouvir</button>`
-                : `<button type="button" data-import-to-subject="${prog.subjectId}" class="btn-secondary" style="padding:6px 12px; font-size:11px;">+ Importar</button>`
+                ? `<button type="button" data-play-subject="${escapeHtml(prog.subjectId)}" class="btn-primary" style="padding:6px 12px; font-size:11px;">▶ Ouvir</button>`
+                : `<button type="button" data-import-to-subject="${escapeHtml(prog.subjectId)}" class="btn-secondary" style="padding:6px 12px; font-size:11px;">+ Importar</button>`
           }
         </div>
       `;
@@ -707,7 +723,7 @@
           card.innerHTML = `
             <div class="album-cover-wrap">
               ${getCoverHtml(sub.coverImage, prog.subjectColor, sub.name)}
-              <button type="button" data-quick-play-sub="${sub.id}" class="album-play-fab" title="Ouvir matéria">
+              <button type="button" data-quick-play-sub="${escapeHtml(sub.id)}" class="album-play-fab" title="Ouvir matéria">
                 <svg class="icon-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
               </button>
             </div>
@@ -842,10 +858,10 @@
         row.className = `track-row ${isCurrent ? 'playing' : ''}`;
         row.innerHTML = `
           <div class="track-row-top">
-            <div class="track-thumb" data-play-audio-id="${audio.id}">
-              ${trackCover ? `<img src="${trackCover}" alt="Capa">` : `<span>${idx + 1}</span>`}
+            <div class="track-thumb" data-play-audio-id="${escapeHtml(audio.id)}">
+              ${sanitizeCoverDataUrl(trackCover) ? `<img src="${escapeHtml(sanitizeCoverDataUrl(trackCover))}" alt="Capa">` : `<span>${idx + 1}</span>`}
             </div>
-            <div class="track-info" data-play-info="${audio.id}">
+            <div class="track-info" data-play-info="${escapeHtml(audio.id)}">
               <div class="track-title" style="${isCurrent ? 'color:var(--accent);' : ''}">${escapeHtml(audio.customName)}</div>
               <div class="track-sub" style="margin-top:2px;">${formatSecondsMMSS(audio.duration)} • ${(audio.bookmarks && audio.bookmarks.length) ? audio.bookmarks.length + ' marcador(es) • ' : ''}${audio.lastRecallNote ? 'Recall: ' + escapeHtml(audio.lastRecallNote) + ' • ' : ''}${escapeHtml(audio.originalFileName)}</div>
             </div>
@@ -853,16 +869,16 @@
           <div class="track-row-actions-bar">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               ${badgeHtml}
-              <button type="button" data-cycle-diff="${audio.id}" title="Alternar Prioridade (Crítico / Atenção / Dominado)" class="btn-mini-action ${audio.difficulty === 'critico' ? 'diff-critico' : audio.difficulty === 'atencao' ? 'diff-atencao' : audio.difficulty === 'dominado' ? 'diff-dominado' : ''}" style="width:auto; padding:0 8px; font-size:10px; font-weight:800;">
+              <button type="button" data-cycle-diff="${escapeHtml(audio.id)}" title="Alternar Prioridade (Crítico / Atenção / Dominado)" class="btn-mini-action ${audio.difficulty === 'critico' ? 'diff-critico' : audio.difficulty === 'atencao' ? 'diff-atencao' : audio.difficulty === 'dominado' ? 'diff-dominado' : ''}" style="width:auto; padding:0 8px; font-size:10px; font-weight:800;">
                 ${audio.difficulty === 'critico' ? 'CRÍTICO' : audio.difficulty === 'atencao' ? 'ATENÇÃO' : audio.difficulty === 'dominado' ? 'DOMINADO' : 'NÍVEL'}
               </button>
             </div>
             <div class="track-actions">
-              <button type="button" data-cover-audio="${audio.id}" title="Imagem de Capa do Áudio" class="btn-mini-action">🖼</button>
-              <button type="button" data-move-up="${audio.id}" title="Subir" class="btn-mini-action" ${idx === 0 ? 'disabled' : ''}>↑</button>
-              <button type="button" data-move-down="${audio.id}" title="Descer" class="btn-mini-action" ${idx === prog.audios.length - 1 ? 'disabled' : ''}>↓</button>
-              <button type="button" data-rename-audio="${audio.id}" title="Renomear" class="btn-mini-action">✎</button>
-              <button type="button" data-delete-audio="${audio.id}" title="Excluir" class="btn-mini-action" style="color:var(--danger);">✕</button>
+              <button type="button" data-cover-audio="${escapeHtml(audio.id)}" title="Imagem de Capa do Áudio" class="btn-mini-action">🖼</button>
+              <button type="button" data-move-up="${escapeHtml(audio.id)}" title="Subir" class="btn-mini-action" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" data-move-down="${escapeHtml(audio.id)}" title="Descer" class="btn-mini-action" ${idx === prog.audios.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" data-rename-audio="${escapeHtml(audio.id)}" title="Renomear" class="btn-mini-action">✎</button>
+              <button type="button" data-delete-audio="${escapeHtml(audio.id)}" title="Excluir" class="btn-mini-action" style="color:var(--danger);">✕</button>
             </div>
           </div>
         `;
@@ -909,7 +925,7 @@
               return `
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:10px; background:var(--bg-card); border:1px solid var(--border-subtle);">
                   <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-                    <span style="width:10px; height:10px; border-radius:50%; background:${sub.color || '#71717a'}; flex-shrink:0;"></span>
+                    <span style="width:10px; height:10px; border-radius:50%; background:${sanitizeColor(sub.color, '#71717a')}; flex-shrink:0;"></span>
                     <span style="font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sub.name)}</span>
                     <span style="font-size:11px; color:var(--text-muted);">(${prog.completed}/${prog.total})</span>
                   </div>
@@ -923,7 +939,7 @@
             }).join('');
 
         const opts = appState.subjects.length > 0
-          ? appState.subjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')
+          ? appState.subjects.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('')
           : `<option value="">Crie uma matéria na Biblioteca</option>`;
 
         card.innerHTML = `
@@ -1020,7 +1036,7 @@
           <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; border-radius:10px; background:var(--bg-card); border:1px solid var(--border-subtle);">
             <div>
               <strong style="font-size:12px; display:block;">${formatDateBR(dateISO)}</strong>
-              <span style="font-size:11px; color:var(--text-secondary);">${Array.from(info.subjects).join(', ') || 'Estudo'}</span>
+              <span style="font-size:11px; color:var(--text-secondary);">${escapeHtml(Array.from(info.subjects).join(', ') || 'Estudo')}</span>
             </div>
             <span class="badge badge-progress">${formatDurationHuman(info.seconds)}</span>
           </div>
@@ -1268,7 +1284,7 @@
         return;
       }
       const sel = document.getElementById('selectImportTargetSubject');
-      sel.innerHTML = appState.subjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+      sel.innerHTML = appState.subjects.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
       if (defaultSubId) sel.value = defaultSubId;
       else if (selectedLibrarySubjectId) sel.value = selectedLibrarySubjectId;
       pendingImportFiles = [];
@@ -1627,7 +1643,7 @@
           <button type="button" data-jump-bm="${bm.timeSec}" style="flex:1; text-align:left; color:#f4f4f5; font-weight:700;">
             <span style="color:#eab308; font-family:monospace;">${formatSecondsMMSS(bm.timeSec)}</span> — ${escapeHtml(bm.note)}
           </button>
-          <button type="button" data-del-bm="${bm.id}" style="color:#ef4444; font-weight:800; padding:2px 6px;">✕</button>
+          <button type="button" data-del-bm="${escapeHtml(bm.id)}" style="color:#ef4444; font-weight:800; padding:2px 6px;">✕</button>
         </div>
       `).join('');
 
@@ -2034,7 +2050,7 @@
         if (!f) return;
         try {
           pendingNewSubjectCover = await processCoverImageFile(f);
-          document.getElementById('newSubjectCoverPreview').innerHTML = `<img src="${pendingNewSubjectCover}" alt="Prévia">`;
+          const safePreview = sanitizeCoverDataUrl(pendingNewSubjectCover); document.getElementById('newSubjectCoverPreview').innerHTML = safePreview ? `<img src="${escapeHtml(safePreview)}" alt="Prévia">` : '<span style="font-size:11px; color:var(--text-muted); text-align:center; padding:6px;">Imagem inválida</span>';
         } catch (err) { showToast('Erro ao carregar imagem.', 'error'); }
       });
       document.getElementById('btnClearNewSubjectCover').addEventListener('click', () => {

@@ -225,6 +225,48 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         });
     }
 
+    private static final java.util.regex.Pattern SAFE_AUDIO_REL_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^audios/[A-Za-z0-9._-]{1,160}\\.(mp3|m4a|aac|wav|ogg|flac|webm|opus)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SAFE_ID_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+
+    private static boolean isSafeId(String id) {
+        if (id == null) return false;
+        String trimmed = id.trim();
+        return SAFE_ID_PATTERN.matcher(trimmed).matches() && !".".equals(trimmed) && !"..".equals(trimmed);
+    }
+
+    private static File resolveSafeAudioFile(File filesDir, String relativePath) throws java.io.IOException {
+        if (relativePath == null) {
+            throw new SecurityException("Caminho de áudio ausente.");
+        }
+        String clean = relativePath.trim();
+        if (clean.isEmpty() || clean.contains("..") || clean.contains("\\") || clean.startsWith("/") || clean.indexOf('\0') >= 0) {
+            throw new SecurityException("Caminho inseguro (path traversal bloqueado): " + relativePath);
+        }
+        if (!SAFE_AUDIO_REL_PATH_PATTERN.matcher(clean).matches()) {
+            throw new SecurityException("Caminho ou extensão de áudio inválida/insegura: " + relativePath);
+        }
+        File audiosRoot = new File(filesDir, "audios").getCanonicalFile();
+        File target = new File(filesDir, clean).getCanonicalFile();
+        String rootPrefix = audiosRoot.getPath() + File.separator;
+        if (!target.getPath().startsWith(rootPrefix)) {
+            throw new SecurityException("Caminho fora do diretório privado audios/: " + relativePath);
+        }
+        return target;
+    }
+
+    private static String sanitizeExportFilename(String rawFilename, String fallback) {
+        if (rawFilename == null || rawFilename.trim().isEmpty()) return fallback;
+        String base = rawFilename.trim().replace("\\", "/");
+        int lastSlash = base.lastIndexOf('/');
+        if (lastSlash >= 0) base = base.substring(lastSlash + 1);
+        base = base.replace("..", "").replaceAll("[^A-Za-z0-9._-]", "_");
+        if (base.isEmpty() || base.startsWith(".")) return fallback;
+        if (base.length() > 120) base = base.substring(0, 120);
+        return base;
+    }
+
     @PluginMethod
     public void loadQueueAndPlay(PluginCall call) {
         JSArray queueArray = call.getArray("queue");
@@ -264,7 +306,13 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                         return;
                     }
 
-                    File targetFile = new File(filesDir, relativePath);
+                    File targetFile;
+                    try {
+                        targetFile = resolveSafeAudioFile(filesDir, relativePath);
+                    } catch (SecurityException | java.io.IOException secErr) {
+                        call.reject("INVALID_AUDIO_PATH: " + secErr.getMessage());
+                        return;
+                    }
                     if (!targetFile.exists() || targetFile.length() == 0) {
                         call.reject("Arquivo de áudio não encontrado no armazenamento privado nativo: " + targetFile.getAbsolutePath());
                         return;
@@ -318,7 +366,11 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
      * evitando falhas prematuras logo após reabrir o aplicativo.
      */
     private MediaController awaitMediaController(long timeoutMs) {
-        if (mediaController != null) return mediaController;
+        if (mediaController != null && mediaController.isConnected()) return mediaController;
+        if (mediaController != null && !mediaController.isConnected()) {
+            mediaController = null;
+            controllerFuture = null;
+        }
         ensureMediaController();
         ListenableFuture<MediaController> future = controllerFuture;
         if (future == null) return null;
@@ -384,7 +436,13 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                         call.reject("AUDIO_FILE_MISSING_OR_CORRUPT: Caminho nativo ausente para " + audioId);
                         return;
                     }
-                    File targetFile = new File(filesDir, relativePath);
+                    File targetFile;
+                    try {
+                        targetFile = resolveSafeAudioFile(filesDir, relativePath);
+                    } catch (SecurityException | java.io.IOException secErr) {
+                        call.reject("INVALID_AUDIO_PATH: " + secErr.getMessage());
+                        return;
+                    }
                     if (!targetFile.exists() || targetFile.length() == 0) {
                         call.reject("AUDIO_FILE_MISSING_OR_CORRUPT: Arquivo físico ausente ou vazio: " + relativePath);
                         return;
@@ -531,44 +589,56 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void pause(PluginCall call) {
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
-        getActivity().runOnUiThread(() -> {
-            mediaController.pause();
-            call.resolve(new JSObject().put("ok", true));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                controller.pause();
+                call.resolve(new JSObject().put("ok", true));
+            });
         });
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
         StudyAudioMediaService.clearLoopAB();
-        if (mediaController == null) { call.resolve(new JSObject().put("ok", true)); return; }
-        getActivity().runOnUiThread(() -> {
-            mediaController.stop();
-            mediaController.clearMediaItems();
-            call.resolve(new JSObject().put("ok", true));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.resolve(new JSObject().put("ok", true)); return; }
+            getActivity().runOnUiThread(() -> {
+                controller.stop();
+                controller.clearMediaItems();
+                call.resolve(new JSObject().put("ok", true));
+            });
         });
     }
 
     @PluginMethod
     public void setPlaybackSpeed(PluginCall call) {
         float rate = call.getFloat("rate", 1.0f);
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
-        getActivity().runOnUiThread(() -> {
-            mediaController.setPlaybackParameters(new PlaybackParameters(rate));
-            call.resolve(new JSObject().put("ok", true).put("rate", rate));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                controller.setPlaybackParameters(new PlaybackParameters(rate));
+                call.resolve(new JSObject().put("ok", true).put("rate", rate));
+            });
         });
     }
 
     @PluginMethod
     public void setRepeatMode(PluginCall call) {
         String mode = call.getString("mode", "none");
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
         int media3Repeat = mapRepeatModeToMedia3(mode);
-        getActivity().runOnUiThread(() -> {
-            mediaController.setRepeatMode(media3Repeat);
-            call.resolve(new JSObject()
-                    .put("ok", true)
-                    .put("mode", mapMedia3RepeatModeToString(media3Repeat)));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                controller.setRepeatMode(media3Repeat);
+                call.resolve(new JSObject()
+                        .put("ok", true)
+                        .put("mode", mapMedia3RepeatModeToString(media3Repeat)));
+            });
         });
     }
 
@@ -730,33 +800,42 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void seekRelative(PluginCall call) {
         double deltaSec = call.getDouble("deltaSec", 0.0);
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
-        getActivity().runOnUiThread(() -> {
-            long targetMs = Math.max(0L, mediaController.getCurrentPosition() + Math.round(deltaSec * 1000));
-            mediaController.seekTo(targetMs);
-            call.resolve(new JSObject().put("ok", true).put("positionSec", targetMs / 1000.0));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                long targetMs = Math.max(0L, controller.getCurrentPosition() + Math.round(deltaSec * 1000));
+                controller.seekTo(targetMs);
+                call.resolve(new JSObject().put("ok", true).put("positionSec", targetMs / 1000.0));
+            });
         });
     }
 
     @PluginMethod
     public void skipNext(PluginCall call) {
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
-        getActivity().runOnUiThread(() -> {
-            if (mediaController.hasNextMediaItem()) {
-                mediaController.seekToNextMediaItem();
-            }
-            call.resolve(new JSObject().put("ok", true));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                if (controller.hasNextMediaItem()) {
+                    controller.seekToNextMediaItem();
+                }
+                call.resolve(new JSObject().put("ok", true));
+            });
         });
     }
 
     @PluginMethod
     public void skipPrevious(PluginCall call) {
-        if (mediaController == null) { call.reject("MediaController indisponível."); return; }
-        getActivity().runOnUiThread(() -> {
-            if (mediaController.hasPreviousMediaItem()) {
-                mediaController.seekToPreviousMediaItem();
-            }
-            call.resolve(new JSObject().put("ok", true));
+        importExecutor.execute(() -> {
+            MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
+            if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
+            getActivity().runOnUiThread(() -> {
+                if (controller.hasPreviousMediaItem()) {
+                    controller.seekToPreviousMediaItem();
+                }
+                call.resolve(new JSObject().put("ok", true));
+            });
         });
     }
 
@@ -805,6 +884,17 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         call.resolve(ret);
     }
 
+    private static final int MAX_PENDING_TELEMETRY_EVENTS = 500;
+    private static final double TICK_COALESCE_TOLERANCE_SEC = 0.35;
+
+    private static boolean isCriticalTelemetryType(String type) {
+        return "naturalEnded".equals(type)
+                || "audioFocusInterruption".equals(type)
+                || "manualSkipped".equals(type)
+                || "sleepTimerTriggered".equals(type)
+                || "pomodoroPhaseChanged".equals(type);
+    }
+
     private synchronized JSObject stampAndPersistEvent(JSObject data) {
         try {
             SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -816,12 +906,70 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             data.put("emittedAtMs", System.currentTimeMillis());
 
             JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_EVENTS, "[]"));
-            arr.put(data);
+            String incomingType = data.optString("type", "");
+            boolean coalesced = false;
 
-            prefs.edit()
+            if ("tick".equals(incomingType) && arr.length() > 0) {
+                JSONObject last = arr.optJSONObject(arr.length() - 1);
+                if (last != null && "tick".equals(last.optString("type", ""))) {
+                    String lastAudio = last.optString("audioId", "");
+                    String incAudio = data.optString("audioId", "");
+                    double lastRate = last.optDouble("playbackRate", 1.0);
+                    double incRate = data.optDouble("playbackRate", 1.0);
+                    double lastEnd = last.optDouble("endSec", -1.0);
+                    double incStart = data.optDouble("startSec", -1.0);
+                    double incEnd = data.optDouble("endSec", -1.0);
+                    double maxSingleStep = (1.15 * Math.max(0.5, incRate)) + 0.25;
+                    if (lastAudio.equals(incAudio)
+                            && Math.abs(lastRate - incRate) < 0.01
+                            && incStart >= 0.0
+                            && incEnd >= lastEnd
+                            && (incEnd - incStart) <= maxSingleStep
+                            && Math.abs(incStart - lastEnd) <= TICK_COALESCE_TOLERANCE_SEC) {
+                        last.put("endSec", incEnd);
+                        last.put("coalescedTicks", last.optInt("coalescedTicks", 1) + data.optInt("coalescedTicks", 1));
+                        last.put("seqId", nextSeq);
+                        last.put("eventId", eventId);
+                        last.put("emittedAtMs", data.optLong("emittedAtMs"));
+                        coalesced = true;
+                    }
+                }
+            }
+
+            if (!coalesced) {
+                arr.put(data);
+            }
+
+            if (arr.length() > MAX_PENDING_TELEMETRY_EVENTS) {
+                JSONArray bounded = new JSONArray();
+                int excess = arr.length() - MAX_PENDING_TELEMETRY_EVENTS;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    if (excess > 0 && !isCriticalTelemetryType(item.optString("type", ""))) {
+                        excess--;
+                        continue;
+                    }
+                    bounded.put(item);
+                }
+                while (bounded.length() > MAX_PENDING_TELEMETRY_EVENTS) {
+                    JSONArray trimmed = new JSONArray();
+                    for (int i = bounded.length() - MAX_PENDING_TELEMETRY_EVENTS; i < bounded.length(); i++) {
+                        trimmed.put(bounded.optJSONObject(i));
+                    }
+                    bounded = trimmed;
+                }
+                arr = bounded;
+            }
+
+            SharedPreferences.Editor editor = prefs.edit()
                     .putLong(KEY_NEXT_SEQ_ID, nextSeq + 1L)
-                    .putString(KEY_PENDING_EVENTS, arr.toString())
-                    .commit();
+                    .putString(KEY_PENDING_EVENTS, arr.toString());
+            if ("tick".equals(incomingType)) {
+                editor.apply();
+            } else {
+                editor.commit();
+            }
         } catch (JSONException e) {
             Log.e(TAG, "Erro ao persistir evento nativo de telemetria: " + e.getMessage());
         }
@@ -897,7 +1045,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
 @PluginMethod
     public void saveToDownloads(PluginCall call) {
-        String filename = call.getString("filename", "backup_foco_audio.zip");
+        String filename = sanitizeExportFilename(call.getString("filename", "backup_foco_audio.zip"), "backup_foco_audio.zip");
         String mimeType = call.getString("mimeType", "application/octet-stream");
         String base64Data = call.getString("base64Data", null);
 
@@ -977,7 +1125,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void createStreamingBackupZip(PluginCall call) {
         String stateJson = call.getString("stateJson", null);
-        String filename = call.getString("filename", "backup_foco_audio_concursos.zip");
+        String filename = sanitizeExportFilename(call.getString("filename", "backup_foco_audio_concursos.zip"), "backup_foco_audio_concursos.zip");
         if (stateJson == null || stateJson.isEmpty()) {
             call.reject("Estado do aplicativo ausente para gerar backup.");
             return;
@@ -999,17 +1147,29 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 List<Long> audioCrcs = new ArrayList<>();
                 List<String> missingFiles = new ArrayList<>();
 
-                // 1. Valida existência, tamanho e calcula CRC-32 em streaming (64 KB)
+                // 1. Valida IDs, caminhos canônicos, duplicidade, existência e CRC-32 em streaming (64 KB)
+                java.util.Set<String> seenAudioIds = new java.util.HashSet<>();
+                java.util.Set<String> seenRelPaths = new java.util.HashSet<>();
                 for (int i = 0; i < audiosArr.length(); i++) {
                     JSONObject aud = audiosArr.getJSONObject(i);
                     String audioId = aud.optString("id", "");
-                    String customName = aud.optString("customName", audioId);
-                    String relPath = aud.optString("nativeRelativePath", "audios/" + audioId + ".mp3");
-                    if (relPath.contains("..") || relPath.contains("\\") || relPath.startsWith("/") || !relPath.startsWith("audios/")) {
-                        call.reject("Caminho inseguro detectado no backup: " + relPath);
+                    if (!isSafeId(audioId) || !seenAudioIds.add(audioId)) {
+                        call.reject("ID de áudio inválido ou duplicado no backup: " + audioId);
                         return;
                     }
-                    File f = new File(filesDir, relPath);
+                    String customName = aud.optString("customName", audioId);
+                    String relPath = aud.optString("nativeRelativePath", "audios/" + audioId + ".mp3");
+                    if (!seenRelPaths.add(relPath)) {
+                        call.reject("Caminho de áudio duplicado no backup: " + relPath);
+                        return;
+                    }
+                    File f;
+                    try {
+                        f = resolveSafeAudioFile(filesDir, relPath);
+                    } catch (SecurityException | java.io.IOException secErr) {
+                        call.reject("Caminho inseguro detectado no backup: " + secErr.getMessage());
+                        return;
+                    }
                     if (!f.exists() || f.length() <= 0) {
                         missingFiles.add(customName + " (" + relPath + ")");
                         continue;
@@ -1130,5 +1290,3 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     }
     
 }
-
-

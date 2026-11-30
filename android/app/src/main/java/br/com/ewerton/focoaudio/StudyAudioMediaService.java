@@ -50,6 +50,11 @@ public class StudyAudioMediaService extends MediaSessionService {
     private static final String TELEMETRY_PREFS = "StudyAudioNativeTelemetryPrefs";
     private static final String KEY_PENDING_EVENTS = "pending_events_json";
     private static final String KEY_NEXT_SEQ_ID = "next_seq_id";
+    private static final int MAX_PENDING_TELEMETRY_EVENTS = 500;
+    private static final double TICK_COALESCE_TOLERANCE_SEC = 0.35;
+    private static final long PROGRESS_TICK_INTERVAL_MS = 1000L;
+    private static final long LOOP_AB_TICK_INTERVAL_MS = 250L;
+    private static final long CHECKPOINT_THROTTLE_MS = 5000L;
     private long lastCheckpointSavedAtMs = 0L;
 
     public interface NativePlaybackTelemetryListener {
@@ -91,7 +96,69 @@ public class StudyAudioMediaService extends MediaSessionService {
         telemetryListener = listener;
     }
 
-    private synchronized void persistOfflineTelemetryEvent(JSONObject data) {
+    private static boolean isCriticalTelemetryType(String type) {
+        return "naturalEnded".equals(type)
+                || "audioFocusInterruption".equals(type)
+                || "manualSkipped".equals(type)
+                || "sleepTimerTriggered".equals(type)
+                || "pomodoroPhaseChanged".equals(type);
+    }
+
+    private static JSONArray compactAndBoundTelemetryQueue(JSONArray arr, JSONObject incoming) throws JSONException {
+        int len = arr.length();
+        String incomingType = incoming.optString("type", "");
+        if ("tick".equals(incomingType) && len > 0) {
+            JSONObject last = arr.optJSONObject(len - 1);
+            if (last != null && "tick".equals(last.optString("type", ""))) {
+                String lastAudio = last.optString("audioId", "");
+                String incAudio = incoming.optString("audioId", "");
+                double lastRate = last.optDouble("playbackRate", 1.0);
+                double incRate = incoming.optDouble("playbackRate", 1.0);
+                double lastEnd = last.optDouble("endSec", -1.0);
+                double incStart = incoming.optDouble("startSec", -1.0);
+                double incEnd = incoming.optDouble("endSec", -1.0);
+                double maxSingleStep = (1.15 * Math.max(0.5, incRate)) + 0.25;
+                if (lastAudio.equals(incAudio)
+                        && Math.abs(lastRate - incRate) < 0.01
+                        && incStart >= 0.0
+                        && incEnd >= lastEnd
+                        && (incEnd - incStart) <= maxSingleStep
+                        && Math.abs(incStart - lastEnd) <= TICK_COALESCE_TOLERANCE_SEC) {
+                    last.put("endSec", incEnd);
+                    last.put("coalescedTicks", last.optInt("coalescedTicks", 1) + incoming.optInt("coalescedTicks", 1));
+                    last.put("seqId", incoming.optLong("seqId"));
+                    last.put("eventId", incoming.optString("eventId"));
+                    last.put("emittedAtMs", incoming.optLong("emittedAtMs"));
+                    return arr;
+                }
+            }
+        }
+        arr.put(incoming);
+        if (arr.length() <= MAX_PENDING_TELEMETRY_EVENTS) {
+            return arr;
+        }
+        JSONArray bounded = new JSONArray();
+        int excess = arr.length() - MAX_PENDING_TELEMETRY_EVENTS;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            if (excess > 0 && !isCriticalTelemetryType(item.optString("type", ""))) {
+                excess--;
+                continue;
+            }
+            bounded.put(item);
+        }
+        while (bounded.length() > MAX_PENDING_TELEMETRY_EVENTS) {
+            JSONArray trimmed = new JSONArray();
+            for (int i = bounded.length() - MAX_PENDING_TELEMETRY_EVENTS; i < bounded.length(); i++) {
+                trimmed.put(bounded.optJSONObject(i));
+            }
+            bounded = trimmed;
+        }
+        return bounded;
+    }
+
+    private synchronized void persistOfflineTelemetryEvent(JSONObject data, boolean forceSyncCommit) {
         try {
             SharedPreferences prefs = getSharedPreferences(TELEMETRY_PREFS, Context.MODE_PRIVATE);
             long nextSeq = prefs.getLong(KEY_NEXT_SEQ_ID, 1L);
@@ -101,12 +168,16 @@ public class StudyAudioMediaService extends MediaSessionService {
             data.put("emittedAtMs", System.currentTimeMillis());
 
             JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_EVENTS, "[]"));
-            arr.put(data);
+            JSONArray updated = compactAndBoundTelemetryQueue(arr, data);
 
-            prefs.edit()
+            SharedPreferences.Editor editor = prefs.edit()
                     .putLong(KEY_NEXT_SEQ_ID, nextSeq + 1L)
-                    .putString(KEY_PENDING_EVENTS, arr.toString())
-                    .commit();
+                    .putString(KEY_PENDING_EVENTS, updated.toString());
+            if (forceSyncCommit) {
+                editor.commit();
+            } else {
+                editor.apply();
+            }
         } catch (JSONException e) {
             Log.e(TAG, "Erro ao persistir telemetria diretamente no serviço: " + e.getMessage());
         }
@@ -124,7 +195,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("startSec", startSec);
             obj.put("endSec", endSec);
             obj.put("playbackRate", rate);
-            persistOfflineTelemetryEvent(obj);
+            persistOfflineTelemetryEvent(obj, !"tick".equals(obj.optString("type", "")));
         } catch (JSONException ignored) {}
     }
 
@@ -139,7 +210,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("audioId", audioId);
             obj.put("finalPositionSec", finalPosSec);
             obj.put("durationSec", durSec);
-            persistOfflineTelemetryEvent(obj);
+            persistOfflineTelemetryEvent(obj, !"tick".equals(obj.optString("type", "")));
         } catch (JSONException ignored) {}
     }
 
@@ -154,7 +225,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("audioId", audioId);
             obj.put("isPlaying", isPlaying);
             obj.put("currentPositionSec", posSec);
-            persistOfflineTelemetryEvent(obj);
+            persistOfflineTelemetryEvent(obj, !"tick".equals(obj.optString("type", "")));
         } catch (JSONException ignored) {}
     }
 
@@ -170,7 +241,36 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("currentPositionSec", posSec);
             obj.put("phase", phase != null ? phase : "");
             obj.put("phaseEndsAtMs", phaseEndsAtMs);
-            persistOfflineTelemetryEvent(obj);
+            persistOfflineTelemetryEvent(obj, true);
+        } catch (JSONException ignored) {}
+    }
+
+    private void emitAudioFocusInterruption(String state, double pausedAtSec) {
+        if (telemetryListener != null) {
+            telemetryListener.onAudioFocusInterruption(state, pausedAtSec);
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "audioFocusInterruption");
+            obj.put("interruptionState", state);
+            obj.put("pausedAtSec", pausedAtSec);
+            persistOfflineTelemetryEvent(obj, true);
+        } catch (JSONException ignored) {}
+    }
+
+    private void emitManualSkipped(String previousAudioId, String nextAudioId, double stoppedPositionSec) {
+        if (telemetryListener != null) {
+            telemetryListener.onTrackManualSkipped(previousAudioId, nextAudioId, stoppedPositionSec);
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "manualSkipped");
+            obj.put("previousAudioId", previousAudioId);
+            obj.put("nextAudioId", nextAudioId != null ? nextAudioId : JSONObject.NULL);
+            obj.put("stoppedPositionSec", stoppedPositionSec);
+            persistOfflineTelemetryEvent(obj, true);
         } catch (JSONException ignored) {}
     }
 
@@ -268,7 +368,7 @@ public class StudyAudioMediaService extends MediaSessionService {
     private void persistSessionCheckpoint(boolean force) {
         if (player == null) return;
         long nowMs = System.currentTimeMillis();
-        if (!force && (nowMs - lastCheckpointSavedAtMs) < 2000L) return;
+        if (!force && (nowMs - lastCheckpointSavedAtMs) < CHECKPOINT_THROTTLE_MS) return;
         MediaItem item = player.getCurrentMediaItem();
         String audioId = item != null ? item.mediaId : currentActiveAudioId;
         if (audioId == null || audioId.isEmpty()) return;
@@ -278,15 +378,19 @@ public class StudyAudioMediaService extends MediaSessionService {
         String repMode = mapRepeatModeStr(player.getRepeatMode());
 
         SharedPreferences prefs = getSharedPreferences(SESSION_CHECKPOINT_PREFS, Context.MODE_PRIVATE);
-        prefs.edit()
+        SharedPreferences.Editor editor = prefs.edit()
                 .putString("activeAudioId", audioId)
                 .putString("positionSec", String.valueOf(posSec))
                 .putFloat("playbackRate", rate)
                 .putString("repeatMode", repMode)
                 .putBoolean("autoPlayNext", autoPlayNextEnabled)
                 .putBoolean("wasPlaying", player.isPlaying())
-                .putLong("savedAtMs", nowMs)
-                .commit();
+                .putLong("savedAtMs", nowMs);
+        if (force) {
+            editor.commit();
+        } else {
+            editor.apply();
+        }
         lastCheckpointSavedAtMs = nowMs;
     }
 
@@ -445,7 +549,8 @@ public class StudyAudioMediaService extends MediaSessionService {
                     lastRecordedPositionSec = nowSec;
                     persistSessionCheckpoint(false);
                 }
-                progressHandler.postDelayed(this, 350);
+                boolean loopActive = (loopAudioId != null && loopPointASec >= 0.0 && loopPointBSec > loopPointASec);
+                progressHandler.postDelayed(this, loopActive ? LOOP_AB_TICK_INTERVAL_MS : PROGRESS_TICK_INTERVAL_MS);
             }
         }
     };
@@ -497,15 +602,11 @@ public class StudyAudioMediaService extends MediaSessionService {
                 if (player == null) return;
                 double posSec = player.getCurrentPosition() / 1000.0;
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                    if (telemetryListener != null) {
-                        persistSessionCheckpoint(true);
-                        telemetryListener.onAudioFocusInterruption("AUDIO_FOCUS_LOST_CALL_OR_ALARM", posSec);
-                    }
+                    persistSessionCheckpoint(true);
+                    emitAudioFocusInterruption("AUDIO_FOCUS_LOST_CALL_OR_ALARM", posSec);
                 } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
-                    if (telemetryListener != null) {
-                        persistSessionCheckpoint(true);
-                        telemetryListener.onAudioFocusInterruption("HEADPHONES_DISCONNECTED", posSec);
-                    }
+                    persistSessionCheckpoint(true);
+                    emitAudioFocusInterruption("HEADPHONES_DISCONNECTED", posSec);
                 }
             }
 
@@ -527,9 +628,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                         }
                     }
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && currentActiveAudioId != null) {
-                    if (telemetryListener != null) {
-                        telemetryListener.onTrackManualSkipped(currentActiveAudioId, nextAudioId, lastRecordedPositionSec);
-                    }
+                    emitManualSkipped(currentActiveAudioId, nextAudioId, lastRecordedPositionSec);
                 }
 
                 if (loopAudioId != null && !loopAudioId.equals(nextAudioId)) {

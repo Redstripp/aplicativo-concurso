@@ -5,6 +5,7 @@
 
 const assert = require('assert');
 const StudyEngine = require('../src/core/studyEngine.js');
+const BackupManager = require('../src/storage/backupManager.js');
 
 console.log('======================================================================');
 console.log(' INICIANDO SUÍTE DE TESTES AUTOMATIZADOS (12 CENÁRIOS OBRIGATÓRIOS)');
@@ -324,56 +325,79 @@ runTest(11, 'Segundo Plano e Controle de Velocidade (1x a 2x) no Cálculo Real d
   assert.strictEqual(check.isCompleted, true, 'Reprodução em 2x contínua até o final deve concluir normalmente');
 });
 
-runTest(12, 'Backup e Restauração Completa (Exportação, perda simulada e recuperação fiel de dados)', () => {
-  const originalState = StudyEngine.createInitialState();
-  originalState.subjects.push({ id: 's1', name: 'Direito Administrativo', currentCycleNumber: 3 });
-  originalState.audios.push({
-    id: 'a1',
-    subjectId: 's1',
-    customName: 'Poderes Administrativos',
-    originalFileName: 'poderes.mp3',
-    duration: 240,
-    order: 0,
-    status: 'completed',
-    listenedIntervals: [[0, 240]]
-  });
-  originalState.cycleHistory.push({
-    id: 'c1',
-    subjectId: 's1',
-    subjectName: 'Direito Administrativo',
-    cycleNumber: 1,
-    startedAt: '2026-10-01T00:00:00Z',
-    completedAt: '2026-10-15T00:00:00Z',
-    audiosCount: 10
-  });
-  originalState.routine[4] = ['s1']; // Quinta-feira
+(async () => {
+  try {
+    const originalState = StudyEngine.createInitialState();
+    originalState.subjects.push({ id: 's1', name: 'Direito Administrativo', currentCycleNumber: 3 });
+    originalState.audios.push({
+      id: 'a1',
+      subjectId: 's1',
+      customName: 'Poderes Administrativos',
+      originalFileName: 'poderes.mp3',
+      nativeRelativePath: 'audios/a1.mp3',
+      duration: 240,
+      order: 0,
+      status: 'completed',
+      listenedIntervals: [[0, 240]]
+    });
+    originalState.cycleHistory.push({
+      id: 'c1',
+      subjectId: 's1',
+      subjectName: 'Direito Administrativo',
+      cycleNumber: 1,
+      startedAt: '2026-10-01T00:00:00Z',
+      completedAt: '2026-10-15T00:00:00Z',
+      audiosCount: 10
+    });
+    originalState.routine[4] = ['s1']; // Quinta-feira
 
-  const backupPayload = JSON.stringify({
-    backupFormat: 'AudioConcursosBackup_v1',
-    exportedAt: '2026-11-13T11:23:00Z',
-    state: originalState
-  });
+    const binStore = new Map([['a1', Buffer.from('AUDIO_PODERES_ADMINISTRATIVOS_OK')]]);
+    const pkg = await BackupManager.createFullBackupPackage(originalState, async (id) => binStore.get(id));
 
-  // Simula perda total dos dados locais
-  let currentState = StudyEngine.createInitialState();
-  assert.strictEqual(currentState.subjects.length, 0);
+    // Simula perda total dos dados locais
+    let currentState = StudyEngine.createInitialState();
+    binStore.clear();
+    assert.strictEqual(currentState.subjects.length, 0);
+    assert.strictEqual(binStore.size, 0);
 
-  // Restaura backup
-  const parsedBackup = JSON.parse(backupPayload);
-  currentState = parsedBackup.state;
+    // Restaura backup v2 validado via BackupManager
+    const restoreRes = await BackupManager.restoreFromBackupPayload({
+      payload: pkg.zipBytes,
+      fileName: pkg.filename,
+      confirmedByUser: true,
+      hasExistingData: false,
+      saveAudioBlobFn: async (id, bin, meta) => {
+        const buf = Buffer.isBuffer(bin) ? bin : Buffer.from(await bin.arrayBuffer());
+        binStore.set(id, buf);
+        return { ok: true, relativePath: meta.relativePath };
+      },
+      saveStateFn: async (st) => {
+        currentState = st;
+        return { ok: true };
+      }
+    });
 
-  assert.strictEqual(currentState.subjects.length, 1);
-  assert.strictEqual(currentState.subjects[0].name, 'Direito Administrativo');
-  assert.strictEqual(currentState.audios[0].customName, 'Poderes Administrativos');
-  assert.strictEqual(currentState.audios[0].status, 'completed');
-  assert.strictEqual(currentState.cycleHistory.length, 1);
-  assert.deepStrictEqual(currentState.routine[4], ['s1']);
-});
+    assert.strictEqual(restoreRes.ok, true);
+    assert.strictEqual(currentState.subjects.length, 1);
+    assert.strictEqual(currentState.subjects[0].name, 'Direito Administrativo');
+    assert.strictEqual(currentState.audios[0].customName, 'Poderes Administrativos');
+    assert.strictEqual(currentState.audios[0].status, 'completed');
+    assert.strictEqual(currentState.cycleHistory.length, 1);
+    assert.deepStrictEqual(currentState.routine[4], ['s1']);
+    assert.strictEqual(binStore.get('a1').toString('utf-8'), 'AUDIO_PODERES_ADMINISTRATIVOS_OK');
+    console.log('[PASSOU] Teste 12 — Backup e Restauração Completa (BackupManager v2 + binários + recuperação fiel)');
+    passed++;
+  } catch (err) {
+    console.error('[FALHOU] Teste 12 — Backup e Restauração Completa (BackupManager v2 + binários + recuperação fiel)');
+    console.error('   Motivo:', err && err.stack ? err.stack : err);
+    failed++;
+  }
 
-console.log('\n======================================================================');
-console.log(` RESULTADO FINAL: ${passed} passaram, ${failed} falharam (Total: ${passed + failed})`);
-console.log('======================================================================');
+  console.log('\n======================================================================');
+  console.log(` RESULTADO FINAL: ${passed} passaram, ${failed} falharam (Total: ${passed + failed})`);
+  console.log('======================================================================');
 
-if (failed > 0) {
-  process.exit(1);
-}
+  if (failed > 0) {
+    process.exit(1);
+  }
+})();
