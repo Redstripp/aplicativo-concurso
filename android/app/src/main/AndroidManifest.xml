@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  android/app/src/main/AndroidManifest.xml
+  ============================================================================
+  MÓDULO 4 — MANIFESTO ANDROID PREPARADO PARA COMPILAÇÃO LOCAL (CAPACITOR + MEDIA3)
+  ============================================================================
+  Princípio de Privilégio Mínimo (Zero Permissões Desnecessárias):
+  - NÃO solicita permissões de localização, câmera, microfone, contatos ou leitura irrestrita do armazenamento externo.
+  - NÃO solicita READ_EXTERNAL_STORAGE / WRITE_EXTERNAL_STORAGE (a importação usa o seletor seguro do sistema SAF / Photo & File Picker e grava apenas no diretório interno privado getFilesDir()).
+  
+  Finalidade Documentada de Cada Permissão Utilizada:
+  1. android.permission.FOREGROUND_SERVICE:
+     Obrigatória no Android 9+ (API 28+) para permitir que o aplicativo execute um serviço em primeiro plano
+     que não seja morto pelo sistema quando o usuário bloqueia a tela ou troca de aplicativo.
+  2. android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK:
+     Obrigatória no Android 14+ (API 34+) para declarar explicitamente que o serviço em primeiro plano é
+     exclusivo para reprodução contínua de mídia/áudio (StudyAudioMediaService).
+  3. android.permission.WAKE_LOCK:
+     Necessária para que o ExoPlayer (com C.WAKE_MODE_LOCAL) mantenha a CPU acordada durante a decodificação
+     e transição automática de faixas enquanto a tela física do celular está desligada.
+  4. android.permission.POST_NOTIFICATIONS:
+     Permite exibir lembretes locais opcionais da rotina de estudos e notificações no Android 13+ (API 33+).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="br.com.ewerton.focoaudio">
+
+    <!-- 1. Serviço em Primeiro Plano para evitar suspensão em segundo plano -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <!-- 2. Tipo específico de Serviço de Reprodução de Mídia exigido pelo Android 14 (API 34+) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <!-- 3. Wake Lock parcial de CPU para decodificação contínua com a tela bloqueada -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- 4. Notificações locais opcionais da rotina de estudos (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Foco Áudio Concursos"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:label="Foco Áudio Concursos">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          SERVIÇO NATIVO DE REPRODUÇÃO EM SEGUNDO PLANO (Media3 / ExoPlayer)
+          Declara explicitamente android:foregroundServiceType="mediaPlayback" e o intent-filter
+          de MediaSessionService para controles nativos na tela de bloqueio e barra de notificações.
+        -->
+        <service
+            android:name=".StudyAudioMediaService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+    </application>
+
+</manifest>

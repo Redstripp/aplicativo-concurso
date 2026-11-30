@@ -1,0 +1,1964 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Foco Áudio Concursos</title>
+  <style>
+    /* =========================================================================
+       CSS 100% EMBUTIDO E OFFLINE-FIRST (ZERO DEPENDÊNCIA DE CDN)
+       DESIGN INSPIRADO NO SPOTIFY + SUPORTE A CAPAS PERSONALIZADAS
+       ========================================================================= */
+    :root {
+      --bg-base: #09090b;
+      --bg-elevated: #111114;
+      --bg-card: #18181c;
+      --bg-card-hover: #232329;
+      --bg-input: #1e1e24;
+      --border-subtle: rgba(255, 255, 255, 0.12);
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #d4d4d8;
+      --accent-hover: #ffffff;
+      --accent-soft: rgba(212, 212, 216, 0.15);
+      --amber: #eab308;
+      --amber-soft: rgba(234, 179, 8, 0.15);
+      --sky: #94a3b8;
+      --sky-soft: rgba(148, 163, 184, 0.16);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.16);
+      --nav-bg: rgba(9, 9, 11, 0.97);
+      --mini-bg: #18181c;
+      --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.65);
+    }
+
+    html:not(.dark) {
+      --bg-base: #f4f5f7;
+      --bg-elevated: #ffffff;
+      --bg-card: #ffffff;
+      --bg-card-hover: #f1f5f9;
+      --bg-input: #f1f5f9;
+      --border-subtle: rgba(15, 23, 42, 0.1);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --nav-bg: rgba(255, 255, 255, 0.96);
+      --mini-bg: #1e293b;
+      --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      min-height: 100vh;
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .icon-sm { width: 16px; height: 16px; }
+    .icon-md { width: 20px; height: 20px; }
+    .icon-lg { width: 26px; height: 26px; }
+    .icon-xl { width: 32px; height: 32px; }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: inherit;
+      transition: transform 0.1s ease, background-color 0.15s ease, opacity 0.15s ease;
+    }
+    button:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    input, select {
+      font-family: inherit;
+      color: var(--text-primary);
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    /* HEADER FIXO ESTILO SPOTIFY */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(9, 9, 11, 0.95);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: calc(10px + env(safe-area-inset-top)) 16px 10px 16px;
+    }
+    html:not(.dark) .app-header {
+      background: rgba(255, 255, 255, 0.92);
+    }
+    .header-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #27272a, #09090b);
+      border: 1px solid rgba(212, 212, 216, 0.35);
+      color: #f4f4f5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .network-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 9px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 8px;
+      background: rgba(161, 161, 170, 0.14);
+      color: #a1a1aa;
+      white-space: nowrap;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    @media (max-width: 480px) {
+      #networkStatusText {
+        display: none;
+      }
+      .network-pill {
+        padding: 4px;
+        border-radius: 50%;
+      }
+    }
+    .network-pill.is-connected {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+    }
+    .network-pill.is-disconnected {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+    }
+    .network-pill.is-checking {
+      background: rgba(161, 161, 170, 0.14);
+      color: #a1a1aa;
+    }
+    .network-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn-icon-circle {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+    }
+
+    /* BANNER DE NOTIFICAÇÃO */
+    .notif-banner {
+      background: var(--amber-soft);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+      padding: 10px 16px;
+    }
+    .notif-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--amber);
+      font-weight: 600;
+    }
+
+    /* MAIN CONTAINER */
+    .app-main {
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 16px calc(154px + env(safe-area-inset-bottom)) 16px;
+    }
+    .tab-section {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* CARDS E SUPERFÍCIES */
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .hero-banner {
+      background: linear-gradient(155deg, #27272a 0%, #141418 55%, #09090b 100%);
+      border: 1px solid rgba(212, 212, 216, 0.25);
+      border-radius: 18px;
+      padding: 18px;
+      color: #ffffff;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .hero-kicker {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #e4e4e7;
+      display: block;
+      margin-bottom: 4px;
+    }
+    .hero-title {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 4px;
+    }
+    .hero-sub {
+      font-size: 13px;
+      color: #d1d5db;
+    }
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    @media (max-width: 600px) {
+      .stats-strip {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    .stat-box {
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #a3a3a3;
+      display: block;
+    }
+    .stat-val {
+      font-size: 16px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    /* BOTÕES */
+    .btn-primary {
+      background: var(--accent);
+      color: #000000;
+      font-weight: 800;
+      font-size: 13px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+    .btn-secondary {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* TÍTULOS DE SEÇÃO */
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .section-title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .section-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* CARDS DE MATÉRIA ESTILO SPOTIFY */
+    .spotify-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 14px;
+      width: 100%;
+    }
+    @media (max-width: 480px) {
+      .spotify-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+    }
+    .album-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+      width: 100%;
+      overflow: hidden;
+      cursor: pointer;
+      transition: background-color 0.15s ease, transform 0.12s ease;
+    }
+    .album-card > div {
+      min-width: 0;
+    }
+    .album-card:hover {
+      background: var(--bg-card-hover);
+    }
+    .album-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .album-cover-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #282828;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    }
+    .album-cover-wrap img,
+    .album-cover-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .album-cover-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 28px;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    }
+    .album-play-fab {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .album-title {
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .album-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* ATALHOS ESTILO SPOTIFY NA TELA INICIAL */
+    .today-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+    }
+    .subject-today-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .subject-today-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .thumb-sm {
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 18px;
+    }
+    .thumb-sm img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* BARRA DE PROGRESSO */
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 8px;
+      background: rgba(148, 163, 184, 0.22);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 8px;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+
+    /* BADGES */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 8px;
+    }
+    .badge-success { background: var(--accent-soft); color: var(--accent); }
+    .badge-progress { background: var(--sky-soft); color: var(--sky); }
+    .badge-pending { background: var(--amber-soft); color: var(--amber); }
+    .badge-neutral { background: rgba(148, 163, 184, 0.18); color: var(--text-secondary); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); }
+
+    /* VISÃO DE PLAYLIST / DETALHE DA MATÉRIA */
+    .playlist-header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: flex-end;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .playlist-cover-lg {
+      width: 120px;
+      height: 120px;
+      border-radius: 14px;
+      overflow: hidden;
+      flex-shrink: 0;
+      position: relative;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 36px;
+      font-weight: 800;
+    }
+    .playlist-cover-lg img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .btn-edit-cover-overlay {
+      position: absolute;
+      inset: auto 6px 6px 6px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 6px;
+      border-radius: 6px;
+      text-align: center;
+      backdrop-filter: blur(4px);
+    }
+    .track-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .track-row {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+    }
+    .track-row-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .track-row-actions-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .import-spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255,255,255,0.25);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spinImport 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spinImport {
+      to { transform: rotate(360deg); }
+    }
+    .track-row.playing {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .track-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 13px;
+      background: rgba(148, 163, 184, 0.15);
+      cursor: pointer;
+    }
+    .track-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .track-info {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .track-title {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.3;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .track-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .track-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .btn-mini-action {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text-secondary);
+    }
+    .btn-mini-action:hover {
+      color: var(--text-primary);
+      background: rgba(148, 163, 184, 0.24);
+    }
+
+    /* ROTINA & DESEMPENHO GRIDS */
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    @media (max-width: 720px) {
+      .two-col-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .chart-box {
+      position: relative;
+      width: 100%;
+      height: 220px;
+    }
+    .chart-box canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* MINI PLAYER FLUTUANTE ESTILO SPOTIFY */
+    .mini-player-dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: calc(64px + env(safe-area-inset-bottom));
+      z-index: 35;
+      padding: 0 10px 6px 10px;
+      pointer-events: none;
+    }
+    .mini-player-card {
+      max-width: 940px;
+      margin: 0 auto;
+      pointer-events: auto;
+      background: var(--mini-bg);
+      color: #ffffff;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+    }
+    .mini-player-body {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+    }
+    .mini-info-tap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .mini-cover {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #e4e4e7;
+      color: #09090b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-weight: 800;
+    }
+    .mini-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .mini-controls {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .btn-mini-play {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: #ffffff;
+      color: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mini-progress-line {
+      width: 100%;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.15);
+    }
+    .mini-progress-line > div {
+      height: 100%;
+      background: #e4e4e7;
+      width: 0%;
+    }
+
+    /* BARRA DE NAVEGAÇÃO INFERIOR (5 ABAS) */
+    .bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 40;
+      background: var(--nav-bg);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border-subtle);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .bottom-nav-grid {
+      max-width: 960px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      height: 62px;
+    }
+    .nav-tab-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .nav-tab-btn.active {
+      color: var(--accent);
+      font-weight: 800;
+    }
+
+    /* MODAIS */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.82);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-box {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      width: 100%;
+      max-width: 460px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .player-modal-box {
+      background: linear-gradient(180deg, #27272a 0%, #09090b 60%);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 24px;
+      width: 100%;
+      max-width: 440px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-height: 94vh;
+      overflow-y: auto;
+    }
+    .full-player-cover {
+      width: 220px;
+      height: 220px;
+      border-radius: 16px;
+      overflow: hidden;
+      margin: 0 auto;
+      background: #282828;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 54px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+    .full-player-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .player-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+    }
+    .btn-full-play {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: #ffffff;
+      color: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+    .speed-pills {
+      display: flex;
+      gap: 6px;
+    }
+    .speed-btn {
+      flex: 1;
+      padding: 7px 4px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.08);
+      color: #d1d5db;
+    }
+    .speed-btn.active {
+      background: #e4e4e7;
+      color: #09090b;
+    }
+
+    /* TOASTS */
+    .toast-container {
+      position: fixed;
+      top: calc(64px + env(safe-area-inset-top));
+      right: 14px;
+      left: 14px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast-item {
+      pointer-events: auto;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #ffffff;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+      max-width: 360px;
+    }
+
+    .cover-preview-picker {
+      width: 96px;
+      height: 96px;
+      border-radius: 12px;
+      border: 2px dashed var(--border-subtle);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-input);
+      flex-shrink: 0;
+    }
+    .cover-preview-picker img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* MELHORIAS DE ESTUDO TÁTICO: BOOKMARKS, LOOP A-B, SLEEP TIMER E DIFICULDADE */
+    .tactical-tools-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .btn-tactical-chip {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 7px 6px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #d4d4d8;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      text-align: center;
+    }
+    .btn-tactical-chip.active {
+      background: #eab308;
+      color: #09090b;
+      border-color: #eab308;
+    }
+    .bookmarks-box {
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 135px;
+      overflow-y: auto;
+    }
+    .bookmark-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 11px;
+    }
+    .filter-pills-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .filter-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+    }
+    .filter-pill.active {
+      background: var(--accent);
+      color: #09090b;
+      border-color: var(--accent);
+    }
+    .diff-critico { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .diff-atencao { background: rgba(234, 179, 8, 0.2); color: #facc15; }
+    .diff-dominado { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+
+    /* MELHORIAS CIENTÍFICAS: REVISÃO ESPAÇADA, RECORDAÇÃO ATIVA, INTERCALAÇÃO E POMODORO */
+    .science-card {
+      background: linear-gradient(155deg, #1f1f24 0%, #141418 100%);
+      border: 1px solid rgba(234, 179, 8, 0.28);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .srs-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+    }
+    .pomodoro-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(234, 179, 8, 0.12);
+      border: 1px solid rgba(234, 179, 8, 0.3);
+      font-size: 11px;
+    }
+    .recall-rating-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .btn-recall-score {
+      padding: 10px 6px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-primary);
+    }
+    .btn-recall-score.selected {
+      border-color: var(--amber);
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    /* v1.0 FINAL: CONTAGEM REGRESSIVA, BUSCA GLOBAL, GUIA DE 1ª VISITA E ASSINATURA E.C.S. */
+    .exam-countdown-card {
+      background: linear-gradient(145deg, #1c1c21 0%, #111114 100%);
+      border: 1px solid rgba(212, 212, 216, 0.22);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .search-bar-wrap {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .search-results-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .search-hit-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      text-align: left;
+      width: 100%;
+    }
+    .tab-guide-banner {
+      background: linear-gradient(135deg, rgba(234, 179, 8, 0.14), rgba(24, 24, 28, 0.95));
+      border: 1px solid rgba(234, 179, 8, 0.45);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tab-guide-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #facc15;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tab-guide-body {
+      font-size: 12px;
+      color: #e4e4e7;
+      line-height: 1.5;
+    }
+    .signature-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #27272a, #09090b);
+      border: 1px solid rgba(212, 212, 216, 0.35);
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #f4f4f5;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- CABEÇALHO SUPERIOR -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-row">
+        <div class="brand-logo" title="Emblema Tático Caveira">
+          <svg class="icon-md" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C7.58 2 4 5.36 4 9.5c0 2.58 1.38 4.86 3.5 6.22V19c0 1.1.9 2 2 2h1v-2h1.5v2h2v-2h1.5v2h1c1.1 0 2-.9 2-2v-3.28C18.62 14.36 20 12.08 20 9.5 20 5.36 16.42 2 12 2zm-3 9.5c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3 3.5l-1.2-2h2.4L12 15zm3-3.5c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>
+          </svg>
+        </div>
+        <div style="min-width: 0;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="brand-title">Foco Áudio</span>
+            <span id="networkStatusPill" class="network-pill is-checking" role="status" aria-live="polite" title="Verificando conectividade de rede do dispositivo. O aplicativo funciona normalmente offline."><span id="networkStatusDot" class="network-dot"></span><span id="networkStatusText">Verificando...</span></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btnOpenAboutModal" type="button" title="Sobre o App & Assinatura E.C.S." class="btn-icon-circle" style="font-size:12px; font-weight:800;">
+          ?
+        </button>
+        <button id="btnOpenPlayerModal" type="button" class="btn-primary" style="padding: 7px 12px; font-size: 12px;">
+          <svg class="icon-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <span>Player</span>
+        </button>
+        <button id="btnQuickThemeToggle" type="button" title="Alternar Tema" class="btn-icon-circle">
+          <svg id="iconThemeMoon" class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- BANNER DE LEMBRETE LOCAL -->
+  <div id="localNotificationBanner" class="notif-banner hidden">
+    <div class="notif-inner">
+      <span id="localNotificationText">Lembrete de estudo ativo.</span>
+      <button id="btnDismissNotification" type="button" style="text-decoration: underline;">Dispensar</button>
+    </div>
+  </div>
+
+  <!-- CONTEÚDO PRINCIPAL (5 ABAS) -->
+  <main class="app-main">
+
+    <!-- ==================== ABA 1: INÍCIO ==================== -->
+    <section id="tab-inicio" class="tab-section">
+      <div id="guide-inicio" class="tab-guide-banner hidden"></div>
+      <div class="hero-banner">
+        <div class="hero-top">
+          <div>
+            <span id="homeCurrentDateBadge" class="hero-kicker">HOJE</span>
+            <h2 id="homeGreetingTitle" class="hero-title">Bom dia!</h2>
+            <p id="homeTrackingMessage" class="hero-sub">Consultando sua programação semanal...</p>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <label for="selectSimulatedDay" style="font-size:10px; color:#a3a3a3;">Visualizar dia:</label>
+            <select id="selectSimulatedDay" style="background:rgba(0,0,0,0.45); color:#fff; border-color:rgba(255,255,255,0.18); font-size:12px; padding:6px 10px;">
+              <option value="realtime">Dia Atual do Aparelho</option>
+              <option value="1">Segunda-feira</option>
+              <option value="2">Terça-feira</option>
+              <option value="3">Quarta-feira</option>
+              <option value="4">Quinta-feira</option>
+              <option value="5">Sexta-feira</option>
+              <option value="6">Sábado</option>
+              <option value="0">Domingo</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="stats-strip">
+          <div class="stat-box">
+            <span class="stat-label">Programadas Hoje</span>
+            <strong id="homeStatTodaySubjects" class="stat-val">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Concluídas Hoje</span>
+            <strong id="homeStatTodayDone" class="stat-val" style="color:#f4f4f5;">0 / 0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Áudios Concluídos</span>
+            <strong id="homeStatTotalAudiosDone" class="stat-val">0 / 0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Ciclos Completos</span>
+            <strong id="homeStatTotalCycles" class="stat-val" style="color:#fbbf24;">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTAGEM REGRESSIVA DA PROVA E PROJEÇÃO DO EDITAL -->
+      <div id="examCountdownCardContainer" class="exam-countdown-card">
+        <div class="section-header">
+          <div>
+            <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--text-secondary); letter-spacing:0.08em;">Missão / Alvo Principal</span>
+            <h3 id="examCountdownTitle" style="font-size:15px; font-weight:800;">Defina a data da sua prova</h3>
+          </div>
+          <button id="btnConfigureExamTarget" type="button" class="btn-secondary" style="padding:5px 10px; font-size:11px;">Configurar Prova</button>
+        </div>
+        <p id="examCountdownProjection" style="font-size:12px; color:var(--text-secondary);">
+          Informe o nome do concurso e a data da prova para calcular automaticamente quantos minutos por dia você precisa ouvir para fechar 100% dos áudios pendentes antes do dia D.
+        </p>
+      </div>
+
+      <!-- Card Continuar de Onde Parou -->
+      <div id="homeResumeCard" class="card hidden" style="border-color: rgba(29,185,84,0.35); background: var(--accent-soft);">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+            <div id="homeResumeCoverThumb" class="thumb-sm" style="background:#27272a; color:#f4f4f5;">▶</div>
+            <div style="min-width:0;">
+              <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--accent);">Continuar de onde parou</span>
+              <h3 id="homeResumeAudioTitle" style="font-size:15px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Áudio em andamento</h3>
+              <p id="homeResumeAudioMeta" style="font-size:12px; color:var(--text-secondary);">Matéria • Posição salva</p>
+            </div>
+          </div>
+          <button id="btnResumeLastAudio" type="button" class="btn-primary">Retomar</button>
+        </div>
+      </div>
+
+      <!-- Matérias Programadas para Hoje -->
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">Para estudar hoje</h3>
+            <p class="section-desc">O progresso pertence a cada matéria e nunca é perdido na mudança de dia.</p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button id="btnStartInterleavedReview" type="button" class="btn-primary" style="padding:6px 12px; font-size:11px;">⇄ Revisão Intercalada</button>
+            <button id="btnGoToLibraryFromHome" type="button" style="font-size:12px; font-weight:700; color:var(--text-secondary);">Matérias</button>
+            <button id="btnGoToRoutineFromHome" type="button" style="font-size:12px; font-weight:700; color:var(--accent);">Editar Rotina</button>
+          </div>
+        </div>
+        <div id="homeTodaySubjectsList" class="today-grid"></div>
+      </div>
+
+      <!-- REVISÃO ESPAÇADA CIENTÍFICA (EBBINGHAUS: 24h / 7d / 30d) -->
+      <div id="homeSrsSection" class="science-card hidden">
+        <div class="section-header">
+          <div>
+            <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--amber); letter-spacing:0.06em;">Curva do Esquecimento (24h • 7d • 30d)</span>
+            <h3 style="font-size:15px; font-weight:800;">Revisões Espaçadas de Hoje</h3>
+          </div>
+          <span id="homeSrsCountBadge" class="badge badge-pending">0 pendente(s)</span>
+        </div>
+        <div id="homeSrsList" style="display:flex; flex-direction:column; gap:8px;"></div>
+      </div>
+
+      <!-- Pendências de Outros Dias -->
+      <div id="homePreviousPendingSection" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+        <div>
+          <h3 class="section-title" style="color:var(--amber);">Pendências de outros dias na semana</h3>
+          <p class="section-desc">Matérias programadas em dias anteriores que ainda possuem áudios pendentes no ciclo atual:</p>
+        </div>
+        <div id="homePreviousPendingList" class="today-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== ABA 2: MINHA BIBLIOTECA (ESTILO SPOTIFY + CAPAS) ==================== -->
+    <section id="tab-biblioteca" class="tab-section hidden">
+      <div id="guide-biblioteca" class="tab-guide-banner hidden"></div>
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Minha Biblioteca</h2>
+          <p class="section-desc">Suas matérias organizadas em formato tático. Toque para abrir ou personalizar a imagem de capa.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnOpenNewSubjectModal" type="button" class="btn-primary">
+            <span>+ Nova Matéria</span>
+          </button>
+          <button id="btnOpenImportModal" type="button" class="btn-secondary">
+            <span>Importar Áudios</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- BUSCA GLOBAL INSTANTÂNEA (ÁUDIOS, MARCADORES E RECORDAÇÃO ATIVA) -->
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div class="search-bar-wrap">
+          <input id="inputGlobalSearch" type="text" placeholder="Buscar áudio, marcador de tempo ou anotação de Active Recall..." style="flex:1; font-size:13px;">
+          <button id="btnClearGlobalSearch" type="button" class="btn-secondary hidden" style="padding:9px 12px;">Limpar</button>
+        </div>
+        <div id="globalSearchResultsBox" class="search-results-box hidden"></div>
+      </div>
+
+      <!-- Grade de Matérias estilo Álbuns/Playlists do Spotify -->
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <span style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.06em;">Suas Playlists de Matérias</span>
+          <span id="librarySubjectsCountBadge" style="font-size:12px; color:var(--text-muted);">0 matérias</span>
+        </div>
+        <div id="librarySubjectsList" class="spotify-grid"></div>
+      </div>
+
+      <!-- Detalhe da Matéria Selecionada (Cabeçalho de Álbum + Faixas) -->
+      <div id="librarySubjectDetailContainer" class="card"></div>
+    </section>
+
+    <!-- ==================== ABA 3: MINHA ROTINA ==================== -->
+    <section id="tab-rotina" class="tab-section hidden">
+      <div id="guide-rotina" class="tab-guide-banner hidden"></div>
+      <div class="card">
+        <h2 class="section-title">Minha Rotina — Programação Semanal</h2>
+        <p class="section-desc">Defina livremente quais matérias estudará em cada dia da semana. O calendário organiza sua semana sem apagar progresso.</p>
+      </div>
+      <div id="routineDaysGrid" class="two-col-grid"></div>
+    </section>
+
+    <!-- ==================== ABA 4: MEU DESEMPENHO ==================== -->
+    <section id="tab-desempenho" class="tab-section hidden">
+      <div id="guide-desempenho" class="tab-guide-banner hidden"></div>
+      <div class="card">
+        <h2 class="section-title">Meu Desempenho</h2>
+        <p class="section-desc">Estatísticas baseadas exclusivamente no tempo efetivamente reproduzido (sem pausas ou saltos manuais).</p>
+        <div class="stats-strip" style="border-top:none; margin-top:10px; padding-top:0;">
+          <div class="stat-box" style="background:var(--bg-card);">
+            <span class="stat-label" style="color:var(--text-secondary);">Áudios Concluídos</span>
+            <strong id="perfStatCompletedAudios" class="stat-val" style="color:var(--accent);">0</strong>
+          </div>
+          <div class="stat-box" style="background:var(--bg-card);">
+            <span class="stat-label" style="color:var(--text-secondary);">Áudios Pendentes</span>
+            <strong id="perfStatPendingAudios" class="stat-val" style="color:var(--amber);">0</strong>
+          </div>
+          <div class="stat-box" style="background:var(--bg-card);">
+            <span class="stat-label" style="color:var(--text-secondary);">Tempo Real Escutado</span>
+            <strong id="perfStatTotalTime" class="stat-val" style="color:var(--sky);">0s</strong>
+          </div>
+          <div class="stat-box" style="background:var(--bg-card);">
+            <span class="stat-label" style="color:var(--text-secondary);">Ciclos Concluídos</span>
+            <strong id="perfStatCompletedCycles" class="stat-val" style="color:var(--text-primary);">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="two-col-grid">
+        <div class="card">
+          <h3 style="font-size:14px; font-weight:800; margin-bottom:4px;">Matérias Mais Estudadas (Minutos)</h3>
+          <p class="section-desc" style="margin-bottom:10px;">Tempo real ouvido por matéria (gráfico 100% offline).</p>
+          <div class="chart-box">
+            <canvas id="chartSubjectsTime"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <h3 style="font-size:14px; font-weight:800;">Evolução de Estudo</h3>
+            <select id="selectChartPeriod" style="font-size:11px; padding:4px 8px;">
+              <option value="weekly">Últimos 7 dias</option>
+              <option value="monthly">Por Mês</option>
+            </select>
+          </div>
+          <p class="section-desc" style="margin-bottom:10px;">Minutos efetivamente reproduzidos no período.</p>
+          <div class="chart-box">
+            <canvas id="chartEvolution"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="two-col-grid">
+        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+          <h3 style="font-size:14px; font-weight:800;">Histórico Permanente de Ciclos</h3>
+          <div id="perfCycleHistoryList" style="display:flex; flex-direction:column; gap:8px; max-height:260px; overflow-y:auto;"></div>
+        </div>
+        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+          <h3 style="font-size:14px; font-weight:800;">Histórico de Dias Estudados</h3>
+          <div id="perfStudyDaysHistoryList" style="display:flex; flex-direction:column; gap:8px; max-height:260px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ABA 5: CONFIGURAÇÕES ==================== -->
+    <section id="tab-configuracoes" class="tab-section hidden">
+      <div id="guide-configuracoes" class="tab-guide-banner hidden"></div>
+      <div class="card" style="display:flex; flex-direction:column; gap:14px;">
+        <h2 class="section-title">Configurações e Armazenamento</h2>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle);">
+          <div>
+            <strong style="font-size:13px; display:block;">Tema da Interface</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Modo Tático (Preto & Cinza Caveira) ou Modo Claro.</span>
+          </div>
+          <button id="btnSettingsToggleTheme" type="button" class="btn-secondary">Alternar Tema</button>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Lembretes Locais</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Avisos sobre matérias do dia e conclusão de ciclos.</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button id="btnTriggerTestNotification" type="button" class="btn-secondary">Testar Aviso</button>
+            <input id="toggleNotificationsEnabled" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Retrocesso Inteligente ao Retomar (3s)</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Ao voltar de uma pausa ou ligação, retrocede 3 segundos automaticamente para você recuperar o contexto da frase.</span>
+          </div>
+          <input id="toggleSmartRewind" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Checklist de Recordação Ativa (Active Recall)</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Ao concluir um áudio, abre um cartão rápido opcional para você registrar em 1 linha o ponto-chave lembrado e o nível de fixação.</span>
+          </div>
+          <input id="toggleActiveRecall" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Exibir Contagem Regressiva da Prova</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Desative se preferir uma tela Início mais enxuta.</span>
+          </div>
+          <input id="toggleShowExamCountdown" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Exibir Revisões Espaçadas (24h/7d/30d)</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Permite ocultar o bloco de curva do esquecimento se não utilizar.</span>
+          </div>
+          <input id="toggleShowSpacedRepetition" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Ferramentas Avançadas no Player (Loop A-B e Pomodoro)</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Desative para deixar o reprodutor mais minimalista.</span>
+          </div>
+          <input id="toggleShowAdvancedPlayerTools" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px; display:block;">Persistência e Espaço Local</strong>
+            <span id="storageStatusSummaryText" style="font-size:11px; color:var(--text-secondary);">Verificando armazenamento...</span>
+          </div>
+          <button id="btnRequestPersistentStorage" type="button" class="btn-secondary">Garantir Persistência</button>
+        </div>
+      </div>
+
+      <!-- CADERNO DE RESUMO AUTOMÁTICO (EXPORTAR MARCADORES + RECORDAÇÃO ATIVA) -->
+      <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+        <h3 style="font-size:15px; font-weight:800;">Caderno de Resumo Automático (Véspera de Prova)</h3>
+        <p class="section-desc">
+          Compila automaticamente todos os seus Marcadores de Tempo e todas as suas anotações de Recordação Ativa (Active Recall), organizados por matéria, em um arquivo de texto limpo (.txt) para leitura rápida antes da prova.
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnExportStudySummaryTxt" type="button" class="btn-primary">Exportar Caderno de Resumo (.TXT)</button>
+          <button id="btnResetOnboardingGuides" type="button" class="btn-secondary">Reexibir Instruções de 1ª Visita</button>
+        </div>
+      </div>
+
+      <!-- SOBRE O APLICATIVO, INTENÇÃO, FUNÇÕES E ASSINATURA DO CRIADOR (E.C.S.) -->
+      <div class="card" style="display:flex; flex-direction:column; gap:12px; border-color:rgba(212,212,216,0.28);">
+        <div class="section-header">
+          <div>
+            <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--amber); letter-spacing:0.08em;">Propósito & Autoria</span>
+            <h3 style="font-size:16px; font-weight:800;">Sobre o Foco Áudio Concursos</h3>
+          </div>
+          <span class="signature-badge">CRIADOR: E.C.S.</span>
+        </div>
+        <p style="font-size:12px; color:var(--text-secondary); line-height:1.55;">
+          <strong>Intenção do Aplicativo:</strong> Transformar qualquer momento do dia (deslocamentos, treinos, caminhadas e revisões noturnas) em estudo de alto rendimento para concursos públicos e carreiras militares — 100% offline, sem distrações, sem depender de internet e com garantia matemática de que cada áudio só é concluído quando realmente reproduzido integralmente.
+        </p>
+        <div style="font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;">
+          <strong style="color:var(--text-primary);">Principais Recursos Integrados (v1.0):</strong>
+          <span>• Biblioteca tática por matéria com capas personalizadas e importação local offline.</span>
+          <span>• Reprodutor inteligente com proteção contra conclusão falsa (~100% contínuo sem lacunas), velocidades 1x–2x, Loop A–B, Marcadores com nota, Temporizador de Sono e Retrocesso Inteligente (-3s).</span>
+          <span>• Ciclos independentes por matéria com histórico preservado e Rotina Semanal que nunca apaga pendências na virada dos dias.</span>
+          <span>• Ferramentas científicas de aprendizagem: Revisão Espaçada (24h/7d/30d), Recordação Ativa (Active Recall), Revisão Intercalada (Interleaving) e Pomodoro Tático (25/5 e 50/10).</span>
+          <span>• Contagem regressiva da prova com meta diária, Busca Global instantânea, Caderno de Resumo (.TXT) e Backup Completo (.ZIP).</span>
+        </div>
+        <div style="padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span style="font-size:11px; color:var(--text-muted);">Versão 1.0 • Arquitetura Offline-First Tática</span>
+          <span style="font-size:12px; font-weight:800; color:var(--text-primary); letter-spacing:0.08em;">Assinado por: E.C.S.</span>
+        </div>
+      </div>
+
+      <!-- Backup ZIP Completo (Inclui Imagens de Capa e Áudios) -->
+      <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+        <h3 style="font-size:15px; font-weight:800;">Backup e Restauração Offline (.ZIP)</h3>
+        <p class="section-desc">
+          Exporta suas matérias, capas personalizadas, rotina semanal, áudios renomeados, progresso real, histórico de ciclos e os arquivos binários de áudio.
+        </p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="btnExportBackupZip" type="button" class="btn-primary">Exportar Backup (.ZIP)</button>
+          <label for="inputRestoreBackupFile" class="btn-secondary" style="cursor:pointer;">Restaurar Backup (.ZIP / .JSON)</label>
+          <input id="inputRestoreBackupFile" type="file" accept=".zip,.json" class="hidden">
+        </div>
+      </div>
+
+      <!-- Transparência Técnica -->
+      <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+        <h3 style="font-size:14px; font-weight:800;">Transparência sobre Verificação de Audição</h3>
+        <p id="limitationNoticeText" style="font-size:12px; color:var(--amber); background:var(--amber-soft); padding:10px; border-radius:10px;"></p>
+      </div>
+
+      <!-- Painel de Homologação Física (8 Testes Reais) -->
+      <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="section-header">
+          <div>
+            <h3 style="font-size:15px; font-weight:800;">Painel de Homologação Física (No Celular)</h3>
+            <span id="badgeHardwareHomologationSummary" class="badge badge-pending" style="margin-top:4px;">0/8 Validados no Aparelho</span>
+          </div>
+          <button id="btnResetHardwareChecklist" type="button" class="btn-secondary">Resetar Status</button>
+        </div>
+        <div id="hardwareTestsChecklistContainer" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+
+      <!-- Auto-Diagnóstico Isolado -->
+      <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="section-header">
+          <div>
+            <h3 style="font-size:14px; font-weight:800;">Auto-Diagnóstico Lógico (Isolado)</h3>
+            <p class="section-desc">Testa regras de lacuna de 1s, bloqueio anti-seek e recuperação pós-crash sem alterar seus dados.</p>
+          </div>
+          <button id="btnRunAutomatedSelfTest" type="button" class="btn-secondary">Executar Diagnóstico</button>
+        </div>
+        <div id="automatedSelfTestOutput" class="hidden" style="background:#0a0a0a; color:#e5e7eb; padding:12px; border-radius:10px; font-family:monospace; font-size:11px; display:flex; flex-direction:column; gap:4px;"></div>
+      </div>
+
+      <!-- Limpeza Total -->
+      <div class="card" style="border-color:rgba(239,68,68,0.25); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:13px; color:var(--danger); display:block;">Apagar Todos os Dados Locais</strong>
+          <span style="font-size:11px; color:var(--text-secondary);">Exige confirmação explícita antes de apagar matérias, capas e áudios.</span>
+        </div>
+        <button id="btnResetAllAppData" type="button" class="btn-danger">Apagar Dados</button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MINI PLAYER FLUTUANTE ESTILO SPOTIFY -->
+  <div id="miniPlayerBar" class="mini-player-dock">
+    <div class="mini-player-card">
+      <div class="mini-player-body">
+        <div id="miniPlayerInfoArea" class="mini-info-tap">
+          <div id="miniPlayerCover" class="mini-cover">♫</div>
+          <div style="min-width:0; flex:1;">
+            <p id="miniPlayerTitle" style="font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Nenhum áudio selecionado</p>
+            <p id="miniPlayerMeta" style="font-size:11px; color:#b3b3b3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Toque em um áudio na Biblioteca</p>
+          </div>
+        </div>
+        <div class="mini-controls">
+          <button id="btnMiniBack15" type="button" style="font-size:11px; font-weight:700; padding:6px; color:#d1d5db;">-15s</button>
+          <button id="btnMiniPlayPause" type="button" class="btn-mini-play">
+            <svg id="iconMiniPlay" class="icon-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="iconMiniPause" class="icon-sm hidden" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          </button>
+          <button id="btnMiniFwd15" type="button" style="font-size:11px; font-weight:700; padding:6px; color:#d1d5db;">+15s</button>
+          <button id="btnMiniSpeed" type="button" style="font-size:11px; font-weight:800; padding:5px 7px; border-radius:6px; background:rgba(255,255,255,0.1); color:#f4f4f5;">1x</button>
+        </div>
+      </div>
+      <div class="mini-progress-line">
+        <div id="miniPlayerProgressBar"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BARRA DE NAVEGAÇÃO INFERIOR (5 ABAS) -->
+  <nav class="bottom-nav">
+    <div class="bottom-nav-grid">
+      <button type="button" data-nav-tab="inicio" class="nav-tab-btn active">
+        <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+        <span>Início</span>
+      </button>
+      <button type="button" data-nav-tab="biblioteca" class="nav-tab-btn">
+        <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+        <span>Biblioteca</span>
+      </button>
+      <button type="button" data-nav-tab="rotina" class="nav-tab-btn">
+        <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        <span>Rotina</span>
+      </button>
+      <button type="button" data-nav-tab="desempenho" class="nav-tab-btn">
+        <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span>Desempenho</span>
+      </button>
+      <button type="button" data-nav-tab="configuracoes" class="nav-tab-btn">
+        <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span>Ajustes</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MODAL: REPRODUTOR EM TELA CHEIA ESTILO SPOTIFY ==================== -->
+  <div id="fullPlayerModal" class="modal-backdrop hidden">
+    <div class="player-modal-box">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <div>
+          <span style="font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:0.08em; color:#f4f4f5;">Tocando Agora</span>
+          <p id="fullPlayerSubjectName" style="font-size:12px; color:#d1d5db;">Matéria</p>
+        </div>
+        <button id="btnCloseFullPlayer" type="button" style="padding:8px; border-radius:50%; background:rgba(255,255,255,0.1); color:#fff;">
+          <svg class="icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </button>
+      </div>
+
+      <div id="fullPlayerCoverArt" class="full-player-cover">♫</div>
+
+      <div style="text-align:center;">
+        <h3 id="fullPlayerAudioTitle" style="font-size:18px; font-weight:800; margin-bottom:2px;">Selecione um áudio</h3>
+        <p id="fullPlayerOriginalFile" style="font-size:11px; color:#a3a3a3;">—</p>
+        <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <span id="fullPlayerStatusBadge" class="badge badge-neutral">Pendente</span>
+          <span id="fullPlayerRealListenedBadge" class="badge badge-success">Cobertura: 0%</span>
+        </div>
+      </div>
+
+      <div>
+        <input id="fullPlayerSeekSlider" type="range" min="0" max="100" step="0.1" value="0" style="width:100%; padding:0; border:none; background:transparent;">
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#a3a3a3; font-family:monospace; margin-top:4px;">
+          <span id="fullPlayerCurrentTime">00:00</span>
+          <span id="fullPlayerTotalDuration">00:00</span>
+        </div>
+      </div>
+
+      <div class="player-controls-row">
+        <button id="btnFullPrevAudio" type="button" title="Anterior" style="padding:10px;">
+          <svg class="icon-lg" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button id="btnFullBack15" type="button" style="font-size:13px; font-weight:800; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,0.08);">-15s</button>
+        <button id="btnFullPlayPause" type="button" class="btn-full-play">
+          <svg id="iconFullPlay" class="icon-xl" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="iconFullPause" class="icon-xl hidden" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+        </button>
+        <button id="btnFullFwd15" type="button" style="font-size:13px; font-weight:800; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,0.08);">+15s</button>
+        <button id="btnFullNextAudio" type="button" title="Próximo" style="padding:10px;">
+          <svg class="icon-lg" fill="currentColor" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.1);">
+        <div class="speed-pills">
+          <button type="button" data-speed-rate="1" class="speed-btn active">1x</button>
+          <button type="button" data-speed-rate="1.25" class="speed-btn">1,25x</button>
+          <button type="button" data-speed-rate="1.5" class="speed-btn">1,5x</button>
+          <button type="button" data-speed-rate="1.75" class="speed-btn">1,75x</button>
+          <button type="button" data-speed-rate="2" class="speed-btn">2x</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button id="btnToggleAutoPlayNext" type="button" style="flex:1; font-size:11px; font-weight:700; padding:8px; border-radius:10px; background:rgba(212,212,216,0.16); color:#f4f4f5;">Sequência Automática: ON</button>
+          <button id="btnToggleRepeatMode" type="button" style="font-size:11px; font-weight:700; padding:8px 12px; border-radius:10px; background:rgba(255,255,255,0.08); color:#d1d5db;">Repetir: Não</button>
+        </div>
+
+        <!-- Loop A-B, Temporizador de Sono e Marcador de Tempo -->
+        <div id="loopABToolsContainer" class="tactical-tools-grid">
+          <button id="btnLoopA" type="button" class="btn-tactical-chip">Ponto A</button>
+          <button id="btnLoopB" type="button" class="btn-tactical-chip">Ponto B</button>
+          <button id="btnClearLoopAB" type="button" class="btn-tactical-chip">Limpar A-B</button>
+        </div>
+
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="selectSleepTimer" style="flex:1; font-size:11px; padding:7px 8px; background:rgba(255,255,255,0.08); color:#f4f4f5; border-color:rgba(255,255,255,0.14);">
+            <option value="off">Temporizador Sono: Desligado</option>
+            <option value="15">Pausar em 15 minutos</option>
+            <option value="30">Pausar em 30 minutos</option>
+            <option value="45">Pausar em 45 minutos</option>
+            <option value="end_track">Pausar ao fim deste áudio</option>
+          </select>
+          <button id="btnAddBookmark" type="button" class="btn-primary" style="padding:7px 12px; font-size:11px;">+ Marcar Ponto</button>
+        </div>
+
+        <div id="sleepTimerStatusLabel" class="hidden" style="font-size:11px; color:#eab308; text-align:center; font-weight:700;"></div>
+
+        <!-- Modo Pomodoro Tático (25/5 ou 50/10) -->
+        <div id="pomodoroBarContainer" class="pomodoro-bar">
+          <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
+            <strong style="color:#eab308;">POMODORO:</strong>
+            <span id="pomodoroStatusText" style="color:#f4f4f5; font-family:monospace; font-weight:700;">Desligado</span>
+          </div>
+          <div style="display:flex; gap:4px; shrink:0;">
+            <button id="btnPomo25" type="button" class="btn-tactical-chip" style="padding:4px 7px;">25/5</button>
+            <button id="btnPomo50" type="button" class="btn-tactical-chip" style="padding:4px 7px;">50/10</button>
+            <button id="btnPomoStop" type="button" class="btn-tactical-chip" style="padding:4px 7px;">Off</button>
+          </div>
+        </div>
+        <div id="interleavedModeBadge" class="hidden" style="font-size:11px; color:#e4e4e7; background:rgba(255,255,255,0.08); padding:6px 10px; border-radius:8px; display:flex; justify-content:space-between; align-items:center;">
+          <span id="interleavedModeText">Modo Revisão Intercalada Ativo</span>
+          <button id="btnExitInterleavedMode" type="button" style="color:#ef4444; font-weight:800; font-size:10px;">Sair</button>
+        </div>
+
+        <!-- Lista de Marcadores (Bookmarks) do Áudio Atual -->
+        <div class="bookmarks-box">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:#a1a1aa; letter-spacing:0.06em;">Marcadores deste Áudio</span>
+            <span id="bookmarksCountBadge" style="font-size:10px; color:#a1a1aa;">0</span>
+          </div>
+          <div id="fullPlayerBookmarksList" style="display:flex; flex-direction:column; gap:5px;">
+            <span style="font-size:11px; color:#71717a; font-style:italic;">Nenhum ponto marcado ainda.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: NOVA MATÉRIA (COM IMAGEM DE CAPA OPCIONAL) ==================== -->
+  <div id="subjectModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:16px; font-weight:800;">Nova Matéria de Estudo</h3>
+        <button id="btnCloseSubjectModal" type="button" style="font-size:18px; padding:4px 8px;">✕</button>
+      </div>
+
+      <div style="display:flex; gap:14px; align-items:center;">
+        <div id="newSubjectCoverPreview" class="cover-preview-picker">
+          <span style="font-size:11px; color:var(--text-muted); text-align:center; padding:6px;">Sem capa</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+          <label for="inputNewSubjectCoverFile" class="btn-secondary" style="cursor:pointer; text-align:center;">
+            Escolher Imagem de Capa
+          </label>
+          <input id="inputNewSubjectCoverFile" type="file" accept="image/*" class="hidden">
+          <button id="btnClearNewSubjectCover" type="button" style="font-size:11px; color:var(--text-secondary); text-align:left;">Remover imagem (usar cor)</button>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="inputSubjectName" style="font-size:12px; font-weight:700;">Nome da Matéria:</label>
+        <input id="inputSubjectName" type="text" placeholder="Ex.: Direito Constitucional, Biologia...">
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="inputSubjectColor" style="font-size:12px; font-weight:700;">Cor de Identificação:</label>
+        <select id="inputSubjectColor">
+          <option value="#52525b">Cinza Aço Tático</option>
+          <option value="#27272a">Preto Grafite BOPE</option>
+          <option value="#4d7c0f">Verde Oliva Militar</option>
+          <option value="#b45309">Bronze Tático</option>
+          <option value="#991b1b">Vermelho Operacional</option>
+          <option value="#1e3a8a">Azul Marinho Tático</option>
+          <option value="#3f3f46">Chumbo Metálico</option>
+        </select>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button id="btnCancelSubjectModal" type="button" class="btn-secondary">Cancelar</button>
+        <button id="btnSaveSubjectModal" type="button" class="btn-primary">Criar Matéria</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPORTAR ÁUDIOS ==================== -->
+  <div id="importAudioModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:16px; font-weight:800;">Importar Áudios do Celular</h3>
+        <button id="btnCloseImportModal" type="button" style="font-size:18px; padding:4px 8px;">✕</button>
+      </div>
+      <p class="section-desc">
+        Selecione um ou vários arquivos (MP3, M4A, AAC, WAV, OGG). Eles serão copiados para o armazenamento privado do app e duplicatas serão ignoradas.
+      </p>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="selectImportTargetSubject" style="font-size:12px; font-weight:700;">Matéria de destino:</label>
+        <select id="selectImportTargetSubject"></select>
+      </div>
+
+      <label id="labelImportAudioPicker" for="inputAudioFilesPicker" style="border:2px dashed var(--accent); border-radius:14px; padding:20px; text-align:center; cursor:pointer; background:var(--accent-soft); display:flex; flex-direction:column; align-items:center; gap:6px;">
+        <svg class="icon-lg" style="color:var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+        <span style="font-size:13px; font-weight:800; color:var(--accent);">Toque para escolher áudios do aparelho</span>
+        <span id="importSelectedCountText" style="font-size:11px; color:var(--text-secondary);">Nenhum arquivo selecionado</span>
+      </label>
+      <input id="inputAudioFilesPicker" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac" multiple class="hidden">
+
+      <div id="importLoadingIndicator" class="hidden" style="display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; background:var(--bg-card); border:1px solid var(--border-subtle);">
+        <div class="import-spinner"></div>
+        <span id="importLoadingText" style="font-size:12px; font-weight:700; color:var(--text-primary);">Carregando e verificando áudios...</span>
+      </div>
+
+      <div id="importPendingFilesPreview" class="hidden" style="max-height:170px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="btnCancelImportModal" type="button" class="btn-secondary">Cancelar</button>
+        <button id="btnConfirmImportAudios" type="button" class="btn-primary">Copiar e Importar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INPUT OCULTO PARA ALTERAR CAPA DE MATÉRIA OU ÁUDIO EXISTENTE -->
+  <input id="inputDynamicCoverPicker" type="file" accept="image/*" class="hidden">
+
+  <!-- MODAL GENÉRICO DE CONFIRMAÇÃO / RENOMEAR -->
+  <div id="customDialogModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3 id="customDialogTitle" style="font-size:16px; font-weight:800;">Confirmação</h3>
+      <p id="customDialogMessage" style="font-size:13px; color:var(--text-secondary);"></p>
+      <div id="customDialogInputWrapper" class="hidden">
+        <input id="customDialogInput" type="text" style="width:100%;">
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="btnCustomDialogCancel" type="button" class="btn-secondary">Cancelar</button>
+        <button id="btnCustomDialogConfirm" type="button" class="btn-primary">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIGURAR PROVA / CONTAGEM REGRESSIVA ==================== -->
+  <div id="examTargetModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:16px; font-weight:800;">Configurar Alvo / Data da Prova</h3>
+        <button id="btnCloseExamModal" type="button" style="font-size:18px; padding:4px 8px;">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="inputExamName" style="font-size:12px; font-weight:700;">Nome do Concurso / Prova:</label>
+        <input id="inputExamName" type="text" placeholder="Ex.: Concurso PMPE / PRF / ESA">
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="inputExamDate" style="font-size:12px; font-weight:700;">Data da Prova:</label>
+        <input id="inputExamDate" type="date">
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-top:4px;">
+        <button id="btnClearExamTarget" type="button" class="btn-danger">Remover Data</button>
+        <div style="display:flex; gap:8px;">
+          <button id="btnCancelExamModal" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btnSaveExamModal" type="button" class="btn-primary">Salvar Alvo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SOBRE O APP, INTENÇÃO, FUNÇÕES E ASSINATURA E.C.S. ==================== -->
+  <div id="aboutAppModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--amber); letter-spacing:0.08em;">Guia Geral & Autoria</span>
+          <h3 style="font-size:17px; font-weight:800;">Foco Áudio Concursos</h3>
+        </div>
+        <button id="btnCloseAboutModal" type="button" style="font-size:18px; padding:4px 8px;">✕</button>
+      </div>
+
+      <p style="font-size:12px; color:var(--text-secondary); line-height:1.55;">
+        <strong>Intenção do Aplicativo:</strong> Criado para transformar seus áudios de estudo em um sistema disciplinado, offline e confiável de preparação para concursos militares e públicos — garantindo que cada faixa só conte como concluída após reprodução real e contínua, sem jamais perder pendências na virada dos dias.
+      </p>
+
+      <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:12px; padding:12px; font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:5px;">
+        <strong style="color:var(--text-primary);">O que cada aba faz:</strong>
+        <span><strong>1. Início:</strong> Mostra o que estudar hoje, contagem regressiva da prova, revisões espaçadas (24h/7d/30d), pendências de dias anteriores e Revisão Intercalada.</span>
+        <span><strong>2. Biblioteca:</strong> Crie matérias com capas personalizadas, importe áudios, busque marcadores/notas, filtre por dificuldade (Crítico/Atenção/Dominado) e controle ciclos independentes.</span>
+        <span><strong>3. Rotina:</strong> Organize livremente quais matérias estudará em cada dia da semana.</span>
+        <span><strong>4. Desempenho:</strong> Acompanhe tempo real escutado, gráficos offline, histórico permanente de ciclos e dias estudados.</span>
+        <span><strong>5. Ajustes:</strong> Exporte Caderno de Resumo (.TXT), faça Backup completo (.ZIP), configure Active Recall/Retrocesso e realize a homologação física.</span>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; border-top:1px solid var(--border-subtle);">
+        <span class="signature-badge">ASSINATURA: E.C.S.</span>
+        <button id="btnOkAboutModal" type="button" class="btn-primary">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: RECORDAÇÃO ATIVA (ACTIVE RECALL) ==================== -->
+  <div id="activeRecallModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:var(--amber);">Efeito Testagem (Active Recall)</span>
+          <h3 style="font-size:16px; font-weight:800;">O que você fixou deste áudio?</h3>
+        </div>
+        <button id="btnCloseRecallModal" type="button" style="font-size:18px; padding:4px 8px;">✕</button>
+      </div>
+      <p id="recallAudioSubtitle" style="font-size:12px; color:var(--text-secondary);">Áudio concluído</p>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label for="inputRecallNote" style="font-size:12px; font-weight:700;">Anote em 1 linha o principal conceito, regra ou exceção que lembrou (opcional):</label>
+        <input id="inputRecallNote" type="text" placeholder="Ex.: Art. 5º — casa é asilo inviolável, salvo flagrante, desastre, socorro ou ordem judicial de dia">
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <span style="font-size:12px; font-weight:700;">Nível real de retenção agora:</span>
+        <div class="recall-rating-row">
+          <button type="button" data-recall-score="1" class="btn-recall-score">1 • Esqueci</button>
+          <button type="button" data-recall-score="2" class="btn-recall-score selected">2 • Parcial</button>
+          <button type="button" data-recall-score="3" class="btn-recall-score">3 • Fixei</button>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button id="btnSkipRecallModal" type="button" class="btn-secondary">Pular</button>
+        <button id="btnSaveRecallModal" type="button" class="btn-primary">Salvar Recordação</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <audio id="hiddenHtmlAudio" preload="metadata" class="hidden"></audio>
+
+  <!-- MÓDULOS OFICIAIS DO PROJETO (FONTE ÚNICA DE VERDADE — 100% OFFLINE, ZERO CDN) -->
+  <script src="src/core/studyEngine.js"></script>
+  <script src="src/storage/zipArchive.js"></script>
+  <script src="src/storage/localDb.js"></script>
+  <script src="src/storage/backupManager.js"></script>
+  <script src="src/storage/audioImportUtils.js"></script>
+  <script src="src/audio/audioPlayerController.js"></script>
+  <script src="src/audio/hardwareTestProtocol.js"></script>
+  <script src="src/network/networkStatusController.js"></script>
+  <script src="src/ui/app.js"></script>
+</body>
+</html>

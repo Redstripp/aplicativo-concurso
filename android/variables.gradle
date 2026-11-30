@@ -1,0 +1,19 @@
+// android/variables.gradle
+// Variáveis centrais de SDK alinhadas com os requisitos do AndroidX Media3 1.11.1 (compileSdkVersion 36)
+ext {
+    minSdkVersion = 24
+    compileSdkVersion = 36
+    targetSdkVersion = 36
+    androidxActivityVersion = '1.9.1'
+    androidxAppCompatVersion = '1.7.0'
+    androidxCoordinatorLayoutVersion = '1.2.0'
+    androidxCoreVersion = '1.13.1'
+    androidxFragmentVersion = '1.8.2'
+    coreSplashScreenVersion = '1.0.1'
+    androidxWebkitVersion = '1.11.0'
+    junitVersion = '4.13.2'
+    androidxJunitVersion = '1.2.1'
+    androidxEspressoCoreVersion = '3.6.1'
+    cordovaAndroidVersion = '10.1.1'
+    media3Version = '1.11.1'
+}
