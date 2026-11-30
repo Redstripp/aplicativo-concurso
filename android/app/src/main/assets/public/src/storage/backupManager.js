@@ -272,6 +272,32 @@
     }
   }
 
+  async function readTxTextSafe(txFs, relPath) {
+    if (typeof txFs.readTextDetailed === 'function') {
+      return await txFs.readTextDetailed(relPath);
+    }
+    try {
+      const data = await txFs.readText(relPath);
+      if (data === null || data === undefined) return { status: 'NOT_FOUND', data: null };
+      return { status: 'READ_SUCCESS', data };
+    } catch (e) {
+      return { status: 'READ_FAILED', data: null, error: e && e.message ? e.message : String(e), cause: e };
+    }
+  }
+
+  async function readTxBinarySafe(txFs, relPath, mimeType = 'audio/mpeg') {
+    if (typeof txFs.readBinaryDetailed === 'function') {
+      return await txFs.readBinaryDetailed(relPath, mimeType);
+    }
+    try {
+      const data = await txFs.readBinary(relPath, mimeType);
+      if (data === null || data === undefined) return { status: 'NOT_FOUND', data: null };
+      return { status: 'READ_SUCCESS', data };
+    } catch (e) {
+      return { status: 'READ_FAILED', data: null, error: e && e.message ? e.message : String(e), cause: e };
+    }
+  }
+
   function safeInvalidateCache(txFs, onCacheInvalidateFn) {
     try {
       if (txFs && typeof txFs.invalidateCache === 'function') txFs.invalidateCache();
@@ -394,7 +420,18 @@
    * verifica correspondência 1-para-1 entre state.audios, audioFilesManifest e arquivos do pacote,
    * bloqueia path traversal (../) e verifica integridade de todos os binários.
    */
-  async function validateBackupFile(fileOrBytes, fileName = 'backup.zip') {
+  async function validateBackupFile(fileOrBytes, fileName = 'backup.zip', options = {}) {
+    const zipLimits = typeof ZipArchive.resolveZipLimits === 'function'
+      ? ZipArchive.resolveZipLimits(options && (options.zipLimits || options.limits))
+      : null;
+
+    // Verifica tamanho máximo ANTES de carregar um File/Blob inteiro na RAM
+    if (zipLimits && fileOrBytes && typeof fileOrBytes.size === 'number' && fileOrBytes.size > zipLimits.maxZipBytes) {
+      const limErr = new Error(`Tamanho do backup (${fileOrBytes.size} bytes) excede o limite máximo permitido (${zipLimits.maxZipBytes} bytes).`);
+      limErr.code = 'ZIP_LIMIT_EXCEEDED';
+      throw limErr;
+    }
+
     const isZip = String(fileName || '').toLowerCase().endsWith('.zip') ||
       (fileOrBytes instanceof Uint8Array && fileOrBytes[0] === 0x50 && fileOrBytes[1] === 0x4B);
 
@@ -403,7 +440,7 @@
 
     if (isZip) {
       const bytes = await toUint8Array(fileOrBytes);
-      const parsedZip = ZipArchive.parseZipBytes(bytes); // Valida CRC-32 de todas as entradas!
+      const parsedZip = ZipArchive.parseZipBytes(bytes, zipLimits ? { limits: zipLimits } : undefined); // Valida limites, cabeçalhos e CRC-32!
       const manifestText = parsedZip.getText('backup_manifest.json');
       if (!manifestText) {
         throw new Error('Pacote ZIP inválido: backup_manifest.json não encontrado.');
@@ -567,10 +604,21 @@
     if (!txFs || typeof txFs.readText !== 'function') {
       return { ok: true, recovered: false, status: 'no_disk_adapter' };
     }
-    const rawJournal = await txFs.readText(RESTORE_JOURNAL_PATH);
-    if (!rawJournal) {
-      return { ok: true, recovered: false, status: 'clean' };
+    const journalRead = await readTxTextSafe(txFs, RESTORE_JOURNAL_PATH);
+    if (journalRead.status === 'READ_FAILED') {
+      return {
+        ok: false,
+        recovered: false,
+        status: 'journal_read_failed',
+        readStatus: 'READ_FAILED',
+        safeAbort: true,
+        error: 'Não foi possível verificar se há restauração pendente devido a erro de leitura no armazenamento: ' + (journalRead.error || 'erro de I/O')
+      };
     }
+    if (journalRead.status === 'NOT_FOUND' || !journalRead.data) {
+      return { ok: true, recovered: false, status: 'clean', readStatus: 'NOT_FOUND' };
+    }
+    const rawJournal = journalRead.data;
 
     let journal;
     try {
@@ -616,25 +664,31 @@
     let removedPartialFilesCount = 0;
 
     for (const b of (journal.backedUpFiles || [])) {
-      const backupBytesObj = await txFs.readBinary(b.backupPath, b.mimeType || 'audio/mpeg');
-      if (backupBytesObj) {
+      const backupRead = await readTxBinarySafe(txFs, b.backupPath, b.mimeType || 'audio/mpeg');
+      if (backupRead.status === 'READ_FAILED') {
+        throw new Error('Erro de leitura (READ_FAILED) na cópia de segurança durante recuperação (' + b.backupPath + '): ' + backupRead.error);
+      }
+      if (backupRead.status === 'READ_SUCCESS' && backupRead.data) {
         await txFs.renameFileAtomic(b.backupPath, b.originalPath);
-        const restoredObj = await txFs.readBinary(b.originalPath, b.mimeType || 'audio/mpeg');
-        if (!restoredObj) {
-          throw new Error('Falha ao verificar arquivo restaurado durante recuperação: ' + b.originalPath);
+        const restoredRead = await readTxBinarySafe(txFs, b.originalPath, b.mimeType || 'audio/mpeg');
+        if (restoredRead.status !== 'READ_SUCCESS' || !restoredRead.data) {
+          throw new Error('Falha ao verificar arquivo restaurado durante recuperação (' + restoredRead.status + '): ' + b.originalPath);
         }
-        const restoredBytes = await toUint8Array(restoredObj);
+        const restoredBytes = await toUint8Array(restoredRead.data);
         if (typeof b.crc32 === 'number' && ZipArchive.crc32(restoredBytes) !== b.crc32) {
           throw new Error('Divergência de integridade CRC-32 ao restaurar arquivo original: ' + b.originalPath);
         }
         restoredFilesCount++;
         verifiedCrcCount++;
       } else {
-        const existingObj = await txFs.readBinary(b.originalPath, b.mimeType || 'audio/mpeg');
-        if (!existingObj) {
+        const existingRead = await readTxBinarySafe(txFs, b.originalPath, b.mimeType || 'audio/mpeg');
+        if (existingRead.status === 'READ_FAILED') {
+          throw new Error('Erro de leitura (READ_FAILED) no arquivo original durante recuperação (' + b.originalPath + '): ' + existingRead.error);
+        }
+        if (existingRead.status !== 'READ_SUCCESS' || !existingRead.data) {
           throw new Error('Arquivo original ausente no destino e no diretório de segurança durante recuperação: ' + b.originalPath);
         }
-        const existingBytes = await toUint8Array(existingObj);
+        const existingBytes = await toUint8Array(existingRead.data);
         if (typeof b.crc32 === 'number' && ZipArchive.crc32(existingBytes) !== b.crc32) {
           throw new Error('Arquivo original corrompido durante recuperação pós-queda: ' + b.originalPath);
         }
@@ -789,7 +843,11 @@
           const origPath = oldAudio.nativeRelativePath || ('audios/' + oldAudio.id + '.mp3');
           await invokeStageHook(onStageHook, 'before_backup_file', { index: idx, totalCount: oldAudios.length, originalPath: origPath, journal });
 
-          const oldBin = await txFs.readBinary(origPath, oldAudio.mimeType || 'audio/mpeg');
+          const oldRead = await readTxBinarySafe(txFs, origPath, oldAudio.mimeType || 'audio/mpeg');
+          if (oldRead.status === 'READ_FAILED') {
+            throw new Error('Erro de leitura (READ_FAILED) ao preservar arquivo anterior "' + origPath + '": ' + (oldRead.error || 'erro de I/O'));
+          }
+          const oldBin = oldRead.status === 'READ_SUCCESS' ? oldRead.data : null;
           if (oldBin) {
             const oldBytes = await toUint8Array(oldBin);
             const oldCrc = ZipArchive.crc32(oldBytes);
@@ -850,21 +908,61 @@
         await txFs.writeText(RESTORE_JOURNAL_PATH, JSON.stringify(journal));
         await invokeStageHook(onStageHook, 'after_commit_state', { journal });
 
-        await invokeStageHook(onStageHook, 'before_cleanup_old_files', { journal });
-        const newPathsSet = new Set(journal.stagedFiles.map(s => s.targetPath));
-        for (const oldBacked of journal.backedUpFiles) {
-          if (!newPathsSet.has(oldBacked.originalPath)) {
-            await txFs.deleteFile(oldBacked.originalPath);
+        // Fase pós-commit: o novo estado JÁ está aplicado e persistido.
+        // Qualquer erro aqui jamais deve reportar falha de restauração nem reverter o commit!
+        const cleanupWarnings = [];
+        try {
+          await invokeStageHook(onStageHook, 'before_cleanup_old_files', { journal });
+          const newPathsSet = new Set(journal.stagedFiles.map(s => s.targetPath));
+          for (const oldBacked of journal.backedUpFiles) {
+            if (!newPathsSet.has(oldBacked.originalPath)) {
+              const delOld = await txFs.deleteFile(oldBacked.originalPath);
+              if (delOld && delOld.ok === false) {
+                cleanupWarnings.push(`Falha ao remover arquivo antigo ${oldBacked.originalPath}: ${delOld.error || 'erro'}`);
+              }
+            }
           }
+
+          const rmStage = await txFs.removeDir(stagingDir);
+          if (rmStage && rmStage.ok === false) {
+            cleanupWarnings.push(`Falha ao remover staging (${stagingDir}): ${rmStage.error || 'erro'}`);
+          }
+          const rmBak = await txFs.removeDir(backupDir);
+          if (rmBak && rmBak.ok === false) {
+            cleanupWarnings.push(`Falha ao remover backup temporário (${backupDir}): ${rmBak.error || 'erro'}`);
+          }
+          const delJournal = await txFs.deleteFile(RESTORE_JOURNAL_PATH);
+          if (delJournal && delJournal.ok === false) {
+            cleanupWarnings.push(`Falha ao remover journal: ${delJournal.error || 'erro'}`);
+          }
+        } catch (cleanupErr) {
+          if (cleanupErr && cleanupErr.code === 'SIMULATED_ABRUPT_PROCESS_EXIT') {
+            throw cleanupErr;
+          }
+          cleanupWarnings.push(cleanupErr && cleanupErr.message ? cleanupErr.message : String(cleanupErr));
         }
 
-        await txFs.removeDir(stagingDir);
-        await txFs.removeDir(backupDir);
-        await txFs.deleteFile(RESTORE_JOURNAL_PATH);
         safeInvalidateCache(txFs, onCacheInvalidateFn);
+
+        if (cleanupWarnings.length > 0) {
+          return {
+            ok: true,
+            outcome: 'committed_cleanup_pending',
+            cleanupPending: true,
+            cleanupWarnings,
+            cleanupWarning: 'Backup restaurado com sucesso, mas a limpeza de arquivos temporários ficou pendente: ' + cleanupWarnings.join('; '),
+            mode: 'disk_journaled',
+            txId,
+            restoredState: nextState,
+            restoredBinariesCount: journal.stagedFiles.length,
+            exportedAt: validatedBackup.manifest.exportedAt
+          };
+        }
 
         return {
           ok: true,
+          outcome: 'committed',
+          cleanupPending: false,
           mode: 'disk_journaled',
           txId,
           restoredState: nextState,
@@ -875,13 +973,48 @@
         if (err && err.code === 'SIMULATED_ABRUPT_PROCESS_EXIT') {
           throw err;
         }
-        const recRes = await recoverInterruptedRestore({ txFs, saveStateFn, onCacheInvalidateFn });
+        let recRes = null;
+        let recErr = null;
+        try {
+          recRes = await recoverInterruptedRestore({ txFs, saveStateFn, onCacheInvalidateFn });
+        } catch (e) {
+          recErr = e;
+        }
+
+        // Caso 1: A transação já havia atingido COMMITTED no journal
+        if (recRes && recRes.status === 'cleaned_committed') {
+          return {
+            ok: true,
+            outcome: 'committed_cleanup_pending',
+            cleanupPending: false,
+            cleanupWarning: 'Backup restaurado e confirmado; limpeza finalizada na recuperação: ' + err.message,
+            mode: 'disk_journaled',
+            txId,
+            restoredState: recRes.restoredState || nextState,
+            restoredBinariesCount: journal.stagedFiles.length,
+            recoveryDetails: recRes,
+            exportedAt: validatedBackup.manifest.exportedAt
+          };
+        }
+
+        // Caso 2: Rollback confirmado com sucesso
+        if (recRes && recRes.ok === true && recRes.status === 'rolled_back') {
+          return {
+            ok: false,
+            outcome: 'rolled_back',
+            rolledBack: true,
+            recoveryDetails: recRes,
+            error: 'Falha durante a restauração (rollback persistente executado via journal): ' + err.message
+          };
+        }
+
+        // Caso 3: Resultado sem confirmação segura (falha na recuperação ou journal ilegível)
         return {
           ok: false,
-          mode: 'disk_journaled',
-          rolledBack: Boolean(recRes && recRes.status === 'rolled_back'),
+          outcome: 'uncertain',
+          rolledBack: false,
           recoveryDetails: recRes,
-          error: 'Falha durante a restauração (rollback persistente executado via journal): ' + err.message
+          error: 'Falha durante a restauração sem confirmação segura do resultado: ' + err.message + (recErr ? ' | Erro na recuperação: ' + recErr.message : (recRes && recRes.error ? ' | ' + recRes.error : ''))
         };
       }
     }
@@ -958,6 +1091,8 @@
       safeInvalidateCache(null, onCacheInvalidateFn);
       return {
         ok: true,
+        outcome: 'committed',
+        cleanupPending: false,
         mode: 'web_fallback',
         restoredState: nextState,
         restoredBinariesCount: attemptedWrites.length,
@@ -1015,6 +1150,7 @@
       safeInvalidateCache(null, onCacheInvalidateFn);
       return {
         ok: false,
+        outcome: rollbackErrors.length === 0 ? 'rolled_back' : 'uncertain',
         mode: 'web_fallback',
         rolledBack: rollbackErrors.length === 0,
         rollbackErrors,

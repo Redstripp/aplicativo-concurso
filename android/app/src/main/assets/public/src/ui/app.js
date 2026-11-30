@@ -2849,7 +2849,12 @@
         }
 
         if (!restoreRes.ok) {
-          showToast(restoreRes.error || 'Falha ao restaurar backup.', 'error');
+          if (restoreRes.outcome === 'uncertain') {
+            LocalDB.beginOperationLock('restore_uncertain');
+            showToast('Atenção: restauração interrompida sem confirmação segura. Reinicie o aplicativo para validar os dados. Detalhe: ' + (restoreRes.error || ''), 'error');
+          } else {
+            showToast(restoreRes.error || 'Falha ao restaurar backup. Seus dados anteriores foram preservados.', 'error');
+          }
           return;
         }
 
@@ -2858,7 +2863,11 @@
         applyTheme(appState.settings ? appState.settings.theme : 'dark');
         selectedLibrarySubjectId = appState.subjects[0] ? appState.subjects[0].id : null;
         renderAll();
-        showToast(`Backup restaurado com sucesso (${restoreRes.restoredBinariesCount} áudio(s) recuperados)!`);
+        if (restoreRes.outcome === 'committed_cleanup_pending' || restoreRes.cleanupPending) {
+          showToast(`Backup restaurado com sucesso (${restoreRes.restoredBinariesCount} áudio(s)), com limpeza de temporários pendente para a próxima abertura.`, 'warning');
+        } else {
+          showToast(`Backup restaurado com sucesso (${restoreRes.restoredBinariesCount} áudio(s) recuperados)!`);
+        }
       });
 
       document.getElementById('btnResetAllAppData').addEventListener('click', async () => {
@@ -2902,7 +2911,10 @@
             txFs: diskTxAdapter,
             saveStateFn: (st) => LocalDB.saveState(st)
           });
-          if (recOut && recOut.recovered && recOut.status === 'rolled_back') {
+          if (recOut && recOut.status === 'journal_read_failed') {
+            LocalDB.beginOperationLock('journal_read_failed');
+            showToast('Alerta de leitura no armazenamento: ' + (recOut.error || 'não foi possível verificar se há restauração pendente. Limpeza automática pausada por segurança.'), 'error');
+          } else if (recOut && recOut.recovered && recOut.status === 'rolled_back') {
             showToast('Restauração interrompida recuperada com segurança: arquivos originais restaurados.', 'warning');
           }
         } catch (recErr) {

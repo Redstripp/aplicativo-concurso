@@ -135,13 +135,50 @@
     return result;
   }
 
+  const DEFAULT_ZIP_LIMITS = Object.freeze({
+    maxZipBytes: 512 * 1024 * 1024,          // 512 MB tamanho máximo do arquivo ZIP
+    maxEntries: 2000,                        // Máximo de 2.000 arquivos no pacote
+    maxEntryBytes: 150 * 1024 * 1024,        // 150 MB por arquivo individual
+    maxTotalExtractedBytes: 512 * 1024 * 1024 // 512 MB total acumulado extraído
+  });
+
+  function resolveZipLimits(customLimits = null) {
+    const src = (customLimits && typeof customLimits === 'object') ? customLimits : {};
+    return {
+      maxZipBytes: Math.max(1, Number(src.maxZipBytes) || DEFAULT_ZIP_LIMITS.maxZipBytes),
+      maxEntries: Math.max(1, Number(src.maxEntries) || DEFAULT_ZIP_LIMITS.maxEntries),
+      maxEntryBytes: Math.max(1, Number(src.maxEntryBytes) || DEFAULT_ZIP_LIMITS.maxEntryBytes),
+      maxTotalExtractedBytes: Math.max(1, Number(src.maxTotalExtractedBytes) || DEFAULT_ZIP_LIMITS.maxTotalExtractedBytes)
+    };
+  }
+
+  function makeZipError(code, message) {
+    const err = new Error(message);
+    err.code = code;
+    return err;
+  }
+
   /**
-   * Lê e valida integralmente (incluindo verificação de CRC-32 de cada entrada) um arquivo .ZIP (ArrayBuffer ou Uint8Array).
+   * Lê e valida integralmente um arquivo .ZIP (ArrayBuffer ou Uint8Array) aplicando:
+   * - Limites explícitos configuráveis (ZIP total, qtd de arquivos, arquivo individual, total extraído)
+   * - Rejeição de nomes duplicados
+   * - Validação cruzada de cabeçalhos central e local (método, nome, tamanhos e CRC-32)
+   * - Detecção de sobreposição de faixas de dados
+   * - Views zero-copy (subarray) para evitar duplicação de RAM em dispositivos móveis.
    */
-  function parseZipBytes(bufferOrBytes) {
+  function parseZipBytes(bufferOrBytes, options = {}) {
+    const limits = resolveZipLimits(options && (options.limits || options));
+    const copySlices = Boolean(options && options.copySlices);
     const bytes = bufferOrBytes instanceof Uint8Array ? bufferOrBytes : new Uint8Array(bufferOrBytes);
+
+    if (bytes.length > limits.maxZipBytes) {
+      throw makeZipError(
+        'ZIP_LIMIT_EXCEEDED',
+        `Tamanho do arquivo ZIP (${bytes.length} bytes) excede o limite máximo permitido (${limits.maxZipBytes} bytes).`
+      );
+    }
     if (bytes.length < 22) {
-      throw new Error('Arquivo ZIP inválido ou truncado.');
+      throw makeZipError('ZIP_CORRUPT', 'Arquivo ZIP inválido ou truncado.');
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -155,56 +192,140 @@
       }
     }
     if (eocdOffset === -1) {
-      throw new Error('Assinatura ZIP (EOCD) não encontrada: arquivo corrompido.');
+      throw makeZipError('ZIP_CORRUPT', 'Assinatura ZIP (EOCD) não encontrada: arquivo corrompido.');
     }
 
+    const entriesOnDisk = view.getUint16(eocdOffset + 8, true);
     const totalEntries = view.getUint16(eocdOffset + 10, true);
+    const centralDirSize = view.getUint32(eocdOffset + 12, true);
     const centralDirOffset = view.getUint32(eocdOffset + 16, true);
+
+    if (entriesOnDisk !== totalEntries) {
+      throw makeZipError('ZIP_CORRUPT', 'Cabeçalho EOCD inconsistente (contagem de entradas divergente).');
+    }
+    if (totalEntries > limits.maxEntries) {
+      throw makeZipError(
+        'ZIP_LIMIT_EXCEEDED',
+        `Quantidade de arquivos no ZIP (${totalEntries}) excede o limite máximo permitido (${limits.maxEntries}).`
+      );
+    }
+    if (centralDirOffset + centralDirSize > eocdOffset) {
+      throw makeZipError('ZIP_CORRUPT', 'Diretório central ZIP fora dos limites do arquivo.');
+    }
+
     const filesMap = new Map();
+    const seenNormalizedNames = new Set();
+    const dataRanges = [];
+    let totalExtractedBytes = 0;
 
     let ptr = centralDirOffset;
     for (let i = 0; i < totalEntries; i++) {
-      if (ptr + 46 > bytes.length || view.getUint32(ptr, true) !== 0x02014B50) {
-        throw new Error('Cabeçalho do diretório central ZIP corrompido.');
+      if (ptr + 46 > centralDirOffset + centralDirSize || view.getUint32(ptr, true) !== 0x02014B50) {
+        throw makeZipError('ZIP_CORRUPT', 'Cabeçalho do diretório central ZIP corrompido.');
       }
       const method = view.getUint16(ptr + 10, true);
       if (method !== 0) {
-        throw new Error(`Método de compressão ZIP (${method}) não suportado offline sem descompressor externo. Utilize backups gerados pelo aplicativo.`);
+        throw makeZipError(
+          'ZIP_UNSUPPORTED_METHOD',
+          `Método de compressão ZIP (${method}) não suportado offline sem descompressor externo. Utilize backups gerados pelo aplicativo.`
+        );
       }
       const expectedCrc = view.getUint32(ptr + 16, true);
       const compSize = view.getUint32(ptr + 20, true);
+      const uncompSize = view.getUint32(ptr + 24, true);
       const nameLen = view.getUint16(ptr + 28, true);
       const extraLen = view.getUint16(ptr + 30, true);
       const commentLen = view.getUint16(ptr + 32, true);
       const localHeaderOffset = view.getUint32(ptr + 42, true);
 
+      if (compSize !== uncompSize) {
+        throw makeZipError('ZIP_HEADER_MISMATCH', 'Tamanho comprimido e descomprimido divergem em entrada STORED (método 0).');
+      }
+      if (ptr + 46 + nameLen + extraLen + commentLen > centralDirOffset + centralDirSize) {
+        throw makeZipError('ZIP_CORRUPT', 'Entrada do diretório central excede os limites do cabeçalho.');
+      }
+
       const nameBytes = bytes.subarray(ptr + 46, ptr + 46 + nameLen);
       const fileName = decodeUtf8(nameBytes);
+      const normalizedKey = fileName.replace(/\\/g, '/');
 
-      if (localHeaderOffset + 30 > bytes.length || view.getUint32(localHeaderOffset, true) !== 0x04034B50) {
-        throw new Error(`Cabeçalho local corrompido para "${fileName}".`);
+      if (!fileName || filesMap.has(fileName) || seenNormalizedNames.has(normalizedKey)) {
+        throw makeZipError('ZIP_DUPLICATE_ENTRY', `Entrada duplicada ou inválida detectada no ZIP: "${fileName}"`);
       }
+
+      if (uncompSize > limits.maxEntryBytes) {
+        throw makeZipError(
+          'ZIP_LIMIT_EXCEEDED',
+          `Arquivo "${fileName}" (${uncompSize} bytes) excede o limite individual permitido (${limits.maxEntryBytes} bytes).`
+        );
+      }
+      totalExtractedBytes += uncompSize;
+      if (totalExtractedBytes > limits.maxTotalExtractedBytes) {
+        throw makeZipError(
+          'ZIP_LIMIT_EXCEEDED',
+          `Total de bytes extraídos do ZIP (${totalExtractedBytes} bytes) excede o limite máximo permitido (${limits.maxTotalExtractedBytes} bytes).`
+        );
+      }
+
+      if (localHeaderOffset + 30 > centralDirOffset || view.getUint32(localHeaderOffset, true) !== 0x04034B50) {
+        throw makeZipError('ZIP_CORRUPT', `Cabeçalho local corrompido para "${fileName}".`);
+      }
+
+      const localFlags = view.getUint16(localHeaderOffset + 6, true);
+      const localMethod = view.getUint16(localHeaderOffset + 8, true);
+      const localCrc = view.getUint32(localHeaderOffset + 14, true);
+      const localCompSize = view.getUint32(localHeaderOffset + 18, true);
+      const localUncompSize = view.getUint32(localHeaderOffset + 22, true);
       const localNameLen = view.getUint16(localHeaderOffset + 26, true);
       const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+
+      if (localMethod !== method) {
+        throw makeZipError('ZIP_HEADER_MISMATCH', `Método divergente entre cabeçalho local e central para "${fileName}".`);
+      }
+      if (localHeaderOffset + 30 + localNameLen + localExtraLen > centralDirOffset) {
+        throw makeZipError('ZIP_CORRUPT', `Cabeçalho local truncado para "${fileName}".`);
+      }
+      const localFileName = decodeUtf8(bytes.subarray(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen));
+      if (localFileName !== fileName) {
+        throw makeZipError('ZIP_HEADER_MISMATCH', `Nome divergente entre cabeçalho local ("${localFileName}") e central ("${fileName}").`);
+      }
+      const hasDataDescriptor = (localFlags & 0x0008) !== 0;
+      if (!hasDataDescriptor) {
+        if (localCrc !== expectedCrc || localCompSize !== compSize || localUncompSize !== uncompSize) {
+          throw makeZipError('ZIP_HEADER_MISMATCH', `Metadados (CRC/tamanho) divergem entre cabeçalho local e central para "${fileName}".`);
+        }
+      }
+
       const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
       const dataEnd = dataStart + compSize;
 
-      if (dataEnd > bytes.length) {
-        throw new Error(`Dados truncados no ZIP para "${fileName}".`);
+      if (dataEnd > centralDirOffset || dataEnd > bytes.length) {
+        throw makeZipError('ZIP_CORRUPT', `Dados truncados no ZIP para "${fileName}".`);
       }
 
-      const fileData = bytes.slice(dataStart, dataEnd);
+      for (const prevRange of dataRanges) {
+        if (dataStart < prevRange.end && dataEnd > prevRange.start) {
+          throw makeZipError('ZIP_OVERLAPPING_ENTRIES', `Sobreposição de faixas de dados detectada no ZIP para "${fileName}".`);
+        }
+      }
+      dataRanges.push({ start: dataStart, end: dataEnd });
+
+      // View zero-copy por padrão para reduzir consumo de RAM pela metade em celulares
+      const fileData = copySlices ? bytes.slice(dataStart, dataEnd) : bytes.subarray(dataStart, dataEnd);
       const actualCrc = crc32(fileData);
       if (actualCrc !== expectedCrc) {
-        throw new Error(`Falha de integridade CRC-32 no arquivo "${fileName}" (backup corrompido).`);
+        throw makeZipError('ZIP_CRC_MISMATCH', `Falha de integridade CRC-32 no arquivo "${fileName}" (backup corrompido).`);
       }
 
       filesMap.set(fileName, fileData);
+      seenNormalizedNames.add(normalizedKey);
       ptr += 46 + nameLen + extraLen + commentLen;
     }
 
     return {
       files: filesMap,
+      totalExtractedBytes,
+      entriesCount: filesMap.size,
       getText: (name) => {
         const d = filesMap.get(name);
         return d ? decodeUtf8(d) : null;
@@ -214,6 +335,8 @@
   }
 
   return {
+    DEFAULT_ZIP_LIMITS,
+    resolveZipLimits,
     crc32,
     createZipBytes,
     parseZipBytes

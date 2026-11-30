@@ -655,28 +655,87 @@
         lruClear();
         return { ok: true, path: relPath };
       },
-      async readBinary(relPath, mimeType = "application/octet-stream") {
-        try {
-          const res = await fsPlugin.readFile({ path: relPath, directory });
-          if (!res || !res.data) return null;
-          return base64ToBinary(res.data, mimeType);
-        } catch (e) {
-          return null;
+      isNotFoundError(err) {
+        if (!err) return false;
+        const code = String(err.code || "").toUpperCase();
+        const name = String(err.name || "").toUpperCase();
+        const msg = String(err.message || err || "").toLowerCase();
+        if (code === "ENOENT" || code === "FILE_NOT_FOUND" || code === "OS-PLUG-FILE-0008" || name === "NOTFOUNDERROR") {
+          return true;
         }
+        return (
+          msg.includes("enoent") ||
+          msg.includes("does not exist") ||
+          msg.includes("file does not exist") ||
+          msg.includes("no such file") ||
+          msg.includes("filenotfoundexception") ||
+          msg.includes("not found")
+        );
+      },
+      async readBinaryDetailed(relPath, mimeType = "application/octet-stream") {
+        try {
+          const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
+          const res = await fsPlugin.readFile({ path: safePath, directory });
+          if (!res || res.data === undefined || res.data === null || res.data === "") {
+            return { status: "READ_FAILED", data: null, error: "Leitura binária retornou conteúdo vazio ou nulo: " + safePath };
+          }
+          return { status: "READ_SUCCESS", data: base64ToBinary(res.data, mimeType) };
+        } catch (e) {
+          if (this.isNotFoundError(e)) {
+            return { status: "NOT_FOUND", data: null };
+          }
+          return {
+            status: "READ_FAILED",
+            data: null,
+            error: e && e.message ? e.message : String(e),
+            cause: e
+          };
+        }
+      },
+      async readBinary(relPath, mimeType = "application/octet-stream") {
+        const out = await this.readBinaryDetailed(relPath, mimeType);
+        if (out.status === "READ_SUCCESS") return out.data;
+        if (out.status === "NOT_FOUND") return null;
+        const err = new Error("READ_FAILED (" + relPath + "): " + (out.error || "Erro de I/O na leitura binária."));
+        err.code = "READ_FAILED";
+        err.readStatus = "READ_FAILED";
+        err.cause = out.cause;
+        throw err;
       },
       async writeText(relPath, text) {
         const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
         await fsPlugin.writeFile({ path: safePath, data: utf8ToBase64(String(text)), directory, recursive: true });
         return { ok: true, path: relPath };
       },
-      async readText(relPath) {
+      async readTextDetailed(relPath) {
         try {
-          const res = await fsPlugin.readFile({ path: relPath, directory });
-          if (!res || typeof res.data !== "string") return null;
-          return base64ToUtf8(res.data);
+          const safePath = validateSafeRelativeStoragePath(relPath, ALLOWED_TX_ROOTS);
+          const res = await fsPlugin.readFile({ path: safePath, directory });
+          if (!res || typeof res.data !== "string") {
+            return { status: "READ_FAILED", data: null, error: "Leitura de texto retornou payload inválido: " + safePath };
+          }
+          return { status: "READ_SUCCESS", data: base64ToUtf8(res.data) };
         } catch (e) {
-          return null;
+          if (this.isNotFoundError(e)) {
+            return { status: "NOT_FOUND", data: null };
+          }
+          return {
+            status: "READ_FAILED",
+            data: null,
+            error: e && e.message ? e.message : String(e),
+            cause: e
+          };
         }
+      },
+      async readText(relPath) {
+        const out = await this.readTextDetailed(relPath);
+        if (out.status === "READ_SUCCESS") return out.data;
+        if (out.status === "NOT_FOUND") return null;
+        const err = new Error("READ_FAILED (" + relPath + "): " + (out.error || "Erro de I/O na leitura de texto."));
+        err.code = "READ_FAILED";
+        err.readStatus = "READ_FAILED";
+        err.cause = out.cause;
+        throw err;
       },
       async deleteFile(relPath) {
         try {
@@ -750,8 +809,14 @@
     const nowMs = typeof options.nowMs === "number" ? options.nowMs : Date.now();
 
     if (txAdapter) {
-      const pendingJournal = await txAdapter.readText(journalPath);
-      if (pendingJournal) {
+      const journalRead = typeof txAdapter.readTextDetailed === "function"
+        ? await txAdapter.readTextDetailed(journalPath)
+        : { status: "READ_SUCCESS", data: await txAdapter.readText(journalPath) };
+      if (journalRead.status === "READ_FAILED") {
+        errors.push("Falha de I/O ao verificar journal de restauração (preservando arquivos por segurança): " + (journalRead.error || "erro desconhecido"));
+        return { ok: false, skipped: true, reason: "RESTORE_JOURNAL_READ_FAILED", quarantinedCount: 0, purgedCount: 0, preservedCount: 0, errors };
+      }
+      if (journalRead.status === "READ_SUCCESS" && journalRead.data) {
         return { ok: true, skipped: true, reason: "PENDING_RESTORE_JOURNAL", quarantinedCount: 0, purgedCount: 0, preservedCount: 0, errors };
       }
     }
