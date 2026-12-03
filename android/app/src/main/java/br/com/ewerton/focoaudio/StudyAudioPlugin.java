@@ -291,6 +291,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
             try {
                 List<MediaItem> items = new ArrayList<>();
+                JSONArray persistedQueue = new JSONArray();
                 List<JSONObject> rawList = queueArray.toList();
                 File filesDir = getContext().getFilesDir();
 
@@ -330,10 +331,26 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                             .setMediaMetadata(meta)
                             .build();
                     items.add(item);
+
+                    JSONObject persistedItem = new JSONObject();
+                    persistedItem.put("id", audioId);
+                    persistedItem.put("customName", customName);
+                    persistedItem.put("subjectName", subjectName);
+                    persistedItem.put("relativePath", relativePath);
+                    persistedQueue.put(persistedItem);
                 }
 
                 StudyAudioMediaService.clearLoopAB();
                 StudyAudioMediaService.setAutoPlayNext(autoPlayNext);
+                StudyAudioMediaService.persistQueueSnapshot(
+                        getContext().getApplicationContext(),
+                        persistedQueue,
+                        Math.max(0, startIndex),
+                        startPositionSec,
+                        playbackRate,
+                        repeatMode,
+                        autoPlayNext
+                );
                 int media3Repeat = mapRepeatModeToMedia3(repeatMode);
 
                 getActivity().runOnUiThread(() -> {
@@ -423,6 +440,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             }
 
             List<MediaItem> items = new ArrayList<>();
+            JSONArray persistedQueue = new JSONArray();
             try {
                 List<JSONObject> rawList = queueArray.toList();
                 File filesDir = getContext().getFilesDir();
@@ -457,6 +475,13 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                             .setUri(android.net.Uri.fromFile(targetFile))
                             .setMediaMetadata(meta)
                             .build());
+
+                    JSONObject persistedItem = new JSONObject();
+                    persistedItem.put("id", audioId);
+                    persistedItem.put("customName", customName);
+                    persistedItem.put("subjectName", subjectName);
+                    persistedItem.put("relativePath", relativePath);
+                    persistedQueue.put(persistedItem);
                 }
             } catch (JSONException e) {
                 call.reject("Erro ao reconstruir fila nativa: " + e.getMessage());
@@ -475,6 +500,15 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             long initialPosMs = Math.max(0L, Math.round(preSeekSec * 1000.0));
             StudyAudioMediaService.clearLoopAB();
             StudyAudioMediaService.setAutoPlayNext(autoPlayNext);
+            StudyAudioMediaService.persistQueueSnapshot(
+                    getContext().getApplicationContext(),
+                    persistedQueue,
+                    safeIndex,
+                    preSeekSec,
+                    playbackRate,
+                    repeatMode,
+                    autoPlayNext
+            );
             int media3Repeat = mapRepeatModeToMedia3(repeatMode);
 
             CountDownLatch readyLatch = new CountDownLatch(1);
@@ -919,7 +953,8 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                     double lastEnd = last.optDouble("endSec", -1.0);
                     double incStart = data.optDouble("startSec", -1.0);
                     double incEnd = data.optDouble("endSec", -1.0);
-                    double maxSingleStep = (1.15 * Math.max(0.5, incRate)) + 0.25;
+                    double incWall = Math.max(0.25, Math.min(3.5, data.optDouble("wallClockDeltaSec", 1.15)));
+                    double maxSingleStep = (Math.max(1.15, incWall) * Math.max(0.5, incRate)) + 0.25;
                     if (lastAudio.equals(incAudio)
                             && Math.abs(lastRate - incRate) < 0.01
                             && incStart >= 0.0
@@ -977,13 +1012,14 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     }
 
     @Override
-    public void onPlaybackProgressTick(String audioId, double startSec, double endSec, float playbackRate) {
+    public void onPlaybackProgressTick(String audioId, double startSec, double endSec, float playbackRate, double wallClockDeltaSec) {
         JSObject data = new JSObject();
         data.put("type", "tick");
         data.put("audioId", audioId);
         data.put("startSec", startSec);
         data.put("endSec", endSec);
         data.put("playbackRate", playbackRate);
+        data.put("wallClockDeltaSec", wallClockDeltaSec);
         stampAndPersistEvent(data);
         notifyListeners("nativeAudioEvent", data);
     }

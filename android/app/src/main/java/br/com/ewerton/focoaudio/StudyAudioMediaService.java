@@ -8,10 +8,15 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.util.UnstableApi;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
@@ -46,19 +51,23 @@ public class StudyAudioMediaService extends MediaSessionService {
 
     private static final String TIMERS_PREFS = "StudyAudioNativeTimersPrefs";
     private static final String SESSION_CHECKPOINT_PREFS = "StudyAudioNativeSessionCheckpoint";
+    private static final String KEY_PERSISTED_QUEUE_JSON = "persistedQueueJson";
+    private static final String TRACK_POSITIONS_PREFS = "StudyAudioPerTrackPositionsPrefs";
+    private static final java.util.regex.Pattern SAFE_AUDIO_REL_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^audios/[A-Za-z0-9._-]{1,160}\\.(mp3|m4a|aac|wav|ogg|flac|webm|opus)$", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final String TAG = "StudyAudioMediaService";
     private static final String TELEMETRY_PREFS = "StudyAudioNativeTelemetryPrefs";
     private static final String KEY_PENDING_EVENTS = "pending_events_json";
     private static final String KEY_NEXT_SEQ_ID = "next_seq_id";
     private static final int MAX_PENDING_TELEMETRY_EVENTS = 500;
     private static final double TICK_COALESCE_TOLERANCE_SEC = 0.35;
-    private static final long PROGRESS_TICK_INTERVAL_MS = 1000L;
+    private static final long PROGRESS_TICK_INTERVAL_MS = 500L;
     private static final long LOOP_AB_TICK_INTERVAL_MS = 250L;
     private static final long CHECKPOINT_THROTTLE_MS = 5000L;
     private long lastCheckpointSavedAtMs = 0L;
 
     public interface NativePlaybackTelemetryListener {
-        void onPlaybackProgressTick(String audioId, double startSec, double endSec, float playbackRate);
+        void onPlaybackProgressTick(String audioId, double startSec, double endSec, float playbackRate, double wallClockDeltaSec);
         void onTrackNaturalEnded(String audioId, double finalPositionSec, double durationSec);
         void onTrackManualSkipped(String previousAudioId, String nextAudioId, double stoppedPositionSec);
         void onAudioFocusInterruption(String state, double pausedAtSec);
@@ -71,6 +80,9 @@ public class StudyAudioMediaService extends MediaSessionService {
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private double lastRecordedPositionSec = 0.0;
     private String currentActiveAudioId = null;
+    private String pendingRestoreAudioId = null;
+    private long pendingRestorePosMs = -1L;
+    private long lastTickWallClockMs = 0L;
 
     private static volatile StudyAudioMediaService activeInstance = null;
     private static volatile boolean autoPlayNextEnabled = true;
@@ -117,7 +129,8 @@ public class StudyAudioMediaService extends MediaSessionService {
                 double lastEnd = last.optDouble("endSec", -1.0);
                 double incStart = incoming.optDouble("startSec", -1.0);
                 double incEnd = incoming.optDouble("endSec", -1.0);
-                double maxSingleStep = (1.15 * Math.max(0.5, incRate)) + 0.25;
+                double incWall = Math.max(0.25, Math.min(3.5, incoming.optDouble("wallClockDeltaSec", 1.15)));
+                double maxSingleStep = (Math.max(1.15, incWall) * Math.max(0.5, incRate)) + 0.25;
                 if (lastAudio.equals(incAudio)
                         && Math.abs(lastRate - incRate) < 0.01
                         && incStart >= 0.0
@@ -183,9 +196,9 @@ public class StudyAudioMediaService extends MediaSessionService {
         }
     }
 
-    private void emitTick(String audioId, double startSec, double endSec, float rate) {
+    private void emitTick(String audioId, double startSec, double endSec, float rate, double wallClockDeltaSec) {
         if (telemetryListener != null) {
-            telemetryListener.onPlaybackProgressTick(audioId, startSec, endSec, rate);
+            telemetryListener.onPlaybackProgressTick(audioId, startSec, endSec, rate, wallClockDeltaSec);
             return;
         }
         try {
@@ -195,6 +208,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("startSec", startSec);
             obj.put("endSec", endSec);
             obj.put("playbackRate", rate);
+            obj.put("wallClockDeltaSec", wallClockDeltaSec);
             persistOfflineTelemetryEvent(obj, !"tick".equals(obj.optString("type", "")));
         } catch (JSONException ignored) {}
     }
@@ -355,10 +369,117 @@ public class StudyAudioMediaService extends MediaSessionService {
     }
 
 
+    private void saveTrackPositionSec(String audioId, double positionSec) {
+        if (audioId == null || audioId.isEmpty() || positionSec <= 0.0) return;
+        SharedPreferences prefs = getSharedPreferences(TRACK_POSITIONS_PREFS, Context.MODE_PRIVATE);
+        prefs.edit().putString("pos_" + audioId, String.valueOf(Math.max(0.0, positionSec))).commit();
+    }
+
+    private double getSavedTrackPositionSec(String audioId) {
+        if (audioId == null || audioId.isEmpty()) return 0.0;
+        SharedPreferences prefs = getSharedPreferences(TRACK_POSITIONS_PREFS, Context.MODE_PRIVATE);
+        String raw = prefs.getString("pos_" + audioId, null);
+        if (raw == null || raw.isEmpty()) return 0.0;
+        try {
+            return Math.max(0.0, Double.parseDouble(raw));
+        } catch (NumberFormatException ignored) {
+            return 0.0;
+        }
+    }
+
+    private void clearSavedTrackPosition(String audioId) {
+        if (audioId == null || audioId.isEmpty()) return;
+        SharedPreferences prefs = getSharedPreferences(TRACK_POSITIONS_PREFS, Context.MODE_PRIVATE);
+        prefs.edit().remove("pos_" + audioId).commit();
+    }
+
+    private void applyPendingTrackRestoreIfReady() {
+        if (player == null || pendingRestoreAudioId == null || pendingRestorePosMs <= 0L) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || !pendingRestoreAudioId.equals(item.mediaId)) return;
+        if (player.getPlaybackState() != Player.STATE_READY) return;
+
+        long targetMs = pendingRestorePosMs;
+        long durMs = player.getDuration();
+        // Alternativa A: retrocesso de segurança de 3s somente em faixas interrompidas manualmente perto do fim
+        if (durMs > 0L && (durMs - targetMs) < 3000L) {
+            targetMs = Math.max(0L, targetMs - 3000L);
+        }
+        pendingRestoreAudioId = null;
+        pendingRestorePosMs = -1L;
+        player.seekTo(targetMs);
+        lastRecordedPositionSec = targetMs / 1000.0;
+        persistSessionCheckpoint(true);
+    }
+
     private static String mapRepeatModeStr(int repeatMode) {
         if (repeatMode == Player.REPEAT_MODE_ONE) return "one";
         if (repeatMode == Player.REPEAT_MODE_ALL) return "all";
         return "none";
+    }
+
+    private static int mapRepeatModeFromStr(String mode) {
+        if ("one".equalsIgnoreCase(mode)) return Player.REPEAT_MODE_ONE;
+        if ("all".equalsIgnoreCase(mode)) return Player.REPEAT_MODE_ALL;
+        return Player.REPEAT_MODE_OFF;
+    }
+
+    private static File resolveSafeAudioFile(File filesDir, String relativePath) throws java.io.IOException {
+        if (relativePath == null) {
+            throw new SecurityException("Caminho de áudio ausente.");
+        }
+        String clean = relativePath.trim();
+        if (clean.isEmpty() || clean.contains("..") || clean.contains("\\") || clean.startsWith("/") || clean.indexOf('\0') >= 0) {
+            throw new SecurityException("Caminho inseguro bloqueado: " + relativePath);
+        }
+        if (!SAFE_AUDIO_REL_PATH_PATTERN.matcher(clean).matches()) {
+            throw new SecurityException("Caminho ou extensão de áudio inválida: " + relativePath);
+        }
+        File audiosRoot = new File(filesDir, "audios").getCanonicalFile();
+        File target = new File(filesDir, clean).getCanonicalFile();
+        String rootPrefix = audiosRoot.getPath() + File.separator;
+        if (!target.getPath().startsWith(rootPrefix)) {
+            throw new SecurityException("Caminho fora do diretório privado audios/: " + relativePath);
+        }
+        return target;
+    }
+
+    /**
+     * Persiste de forma segura a fila ativa (caminhos relativos, títulos e matérias)
+     * para permitir retomada autônoma via Media3 onPlaybackResumption() após encerramento do serviço.
+     */
+    public static void persistQueueSnapshot(
+            Context ctx,
+            JSONArray queueItems,
+            int startIndex,
+            double positionSec,
+            float playbackRate,
+            String repeatMode,
+            boolean autoPlayNext
+    ) {
+        if (ctx == null || queueItems == null || queueItems.length() == 0) return;
+        try {
+            int safeIndex = Math.max(0, Math.min(startIndex, queueItems.length() - 1));
+            JSONObject activeObj = queueItems.optJSONObject(safeIndex);
+            String activeId = activeObj != null ? activeObj.optString("id", "") : "";
+            float safeRate = (playbackRate >= 0.5f && playbackRate <= 3.0f) ? playbackRate : 1.0f;
+            String safeRepeat = ("one".equalsIgnoreCase(repeatMode) || "all".equalsIgnoreCase(repeatMode)) ? repeatMode.toLowerCase(java.util.Locale.US) : "none";
+            SharedPreferences prefs = ctx.getSharedPreferences(SESSION_CHECKPOINT_PREFS, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(KEY_PERSISTED_QUEUE_JSON, queueItems.toString())
+                    .putInt("startIndex", safeIndex)
+                    .putString("positionSec", String.valueOf(Math.max(0.0, positionSec)))
+                    .putFloat("playbackRate", safeRate)
+                    .putString("repeatMode", safeRepeat)
+                    .putBoolean("autoPlayNext", autoPlayNext)
+                    .putLong("savedAtMs", System.currentTimeMillis());
+            if (!activeId.isEmpty()) {
+                editor.putString("activeAudioId", activeId);
+            }
+            editor.commit();
+        } catch (Exception e) {
+            Log.e(TAG, "Erro ao persistir fila para retomada nativa: " + e.getMessage());
+        }
     }
 
     /**
@@ -377,9 +498,11 @@ public class StudyAudioMediaService extends MediaSessionService {
         float rate = player.getPlaybackParameters().speed;
         String repMode = mapRepeatModeStr(player.getRepeatMode());
 
+        int currentIdx = Math.max(0, player.getCurrentMediaItemIndex());
         SharedPreferences prefs = getSharedPreferences(SESSION_CHECKPOINT_PREFS, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit()
                 .putString("activeAudioId", audioId)
+                .putInt("startIndex", currentIdx)
                 .putString("positionSec", String.valueOf(posSec))
                 .putFloat("playbackRate", rate)
                 .putString("repeatMode", repMode)
@@ -542,11 +665,21 @@ public class StudyAudioMediaService extends MediaSessionService {
                         return;
                     }
 
+                    if (pendingRestoreAudioId != null && pendingRestoreAudioId.equals(audioId)) {
+                        applyPendingTrackRestoreIfReady();
+                        progressHandler.postDelayed(this, 200);
+                        return;
+                    }
+                    long nowWallMs = SystemClock.elapsedRealtime();
+                    double wallClockDeltaSec = (lastTickWallClockMs > 0L)
+                            ? Math.max(0.05, Math.min(3.5, (nowWallMs - lastTickWallClockMs) / 1000.0))
+                            : (PROGRESS_TICK_INTERVAL_MS / 1000.0);
                     if (audioId.equals(currentActiveAudioId) && nowSec > lastRecordedPositionSec) {
-                        emitTick(audioId, lastRecordedPositionSec, nowSec, rate);
+                        emitTick(audioId, lastRecordedPositionSec, nowSec, rate, wallClockDeltaSec);
                     }
                     currentActiveAudioId = audioId;
                     lastRecordedPositionSec = nowSec;
+                    lastTickWallClockMs = nowWallMs;
                     persistSessionCheckpoint(false);
                 }
                 boolean loopActive = (loopAudioId != null && loopPointASec >= 0.0 && loopPointBSec > loopPointASec);
@@ -585,9 +718,11 @@ public class StudyAudioMediaService extends MediaSessionService {
                 if (isPlaying) {
                     currentActiveAudioId = audioId;
                     lastRecordedPositionSec = posSec;
+                    lastTickWallClockMs = SystemClock.elapsedRealtime();
                     progressHandler.removeCallbacks(progressTickRunnable);
                     progressHandler.post(progressTickRunnable);
                 } else {
+                    lastTickWallClockMs = 0L;
                     progressHandler.removeCallbacks(progressTickRunnable);
                 }
 
@@ -615,7 +750,9 @@ public class StudyAudioMediaService extends MediaSessionService {
                 if (player == null) return;
                 String nextAudioId = mediaItem != null ? mediaItem.mediaId : null;
 
+                double restoredNextPosSec = 0.0;
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && currentActiveAudioId != null) {
+                    clearSavedTrackPosition(currentActiveAudioId);
                     emitNaturalEnded(currentActiveAudioId, lastRecordedPositionSec, lastRecordedPositionSec);
                     // Temporizador de sono "fim da faixa" nativo: pausa imediatamente ao concluir a faixa atual
                     if ("end_track".equals(sleepTimerMode)) {
@@ -628,7 +765,20 @@ public class StudyAudioMediaService extends MediaSessionService {
                         }
                     }
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && currentActiveAudioId != null) {
+                    saveTrackPositionSec(currentActiveAudioId, lastRecordedPositionSec);
                     emitManualSkipped(currentActiveAudioId, nextAudioId, lastRecordedPositionSec);
+                    if (nextAudioId != null && !nextAudioId.equals(currentActiveAudioId)) {
+                        double savedNext = getSavedTrackPositionSec(nextAudioId);
+                        if (savedNext > 0.5) {
+                            pendingRestoreAudioId = nextAudioId;
+                            pendingRestorePosMs = Math.max(0L, Math.round(savedNext * 1000.0));
+                            restoredNextPosSec = savedNext;
+                            progressHandler.post(() -> applyPendingTrackRestoreIfReady());
+                        } else {
+                            pendingRestoreAudioId = null;
+                            pendingRestorePosMs = -1L;
+                        }
+                    }
                 }
 
                 if (loopAudioId != null && !loopAudioId.equals(nextAudioId)) {
@@ -636,13 +786,21 @@ public class StudyAudioMediaService extends MediaSessionService {
                 }
 
                 currentActiveAudioId = nextAudioId;
-                lastRecordedPositionSec = 0.0;
+                lastRecordedPositionSec = restoredNextPosSec;
+                lastTickWallClockMs = SystemClock.elapsedRealtime();
                 persistSessionCheckpoint(true);
             }
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_BUFFERING) {
+                    lastTickWallClockMs = 0L;
+                }
+                if (playbackState == Player.STATE_READY) {
+                    applyPendingTrackRestoreIfReady();
+                }
                 if (playbackState == Player.STATE_ENDED && currentActiveAudioId != null) {
+                    clearSavedTrackPosition(currentActiveAudioId);
                     double durSec = player.getDuration() > 0 ? player.getDuration() / 1000.0 : lastRecordedPositionSec;
                     double finalPosSec = player.getCurrentPosition() / 1000.0;
                     emitNaturalEnded(currentActiveAudioId, finalPosSec, durSec);
@@ -664,7 +822,23 @@ public class StudyAudioMediaService extends MediaSessionService {
                     int reason
             ) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    lastRecordedPositionSec = newPosition.positionMs / 1000.0;
+                    if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
+                        // ExoPlayer dispara onPositionDiscontinuity ANTES de onMediaItemTransition:
+                        // salva exatamente oldPosition.positionMs da faixa anterior antes de zerar para a nova faixa!
+                        double exactOldPosSec = Math.max(0.0, oldPosition.positionMs / 1000.0);
+                        if (exactOldPosSec > 0.5) {
+                            lastRecordedPositionSec = exactOldPosSec;
+                            String oldAudioId = (oldPosition.mediaItem != null && oldPosition.mediaItem.mediaId != null && !oldPosition.mediaItem.mediaId.isEmpty())
+                                    ? oldPosition.mediaItem.mediaId
+                                    : currentActiveAudioId;
+                            if (oldAudioId != null && !oldAudioId.isEmpty()) {
+                                saveTrackPositionSec(oldAudioId, exactOldPosSec);
+                            }
+                        }
+                    } else if (pendingRestoreAudioId == null) {
+                        lastRecordedPositionSec = newPosition.positionMs / 1000.0;
+                        lastTickWallClockMs = SystemClock.elapsedRealtime();
+                    }
                 }
             }
         });
@@ -681,11 +855,112 @@ public class StudyAudioMediaService extends MediaSessionService {
                 )
                 : null;
 
-        MediaSession.Builder sessionBuilder = new MediaSession.Builder(this, player);
+        MediaSession.Builder sessionBuilder = new MediaSession.Builder(this, player)
+                .setCallback(new StudyMediaSessionCallback());
         if (pendingIntent != null) {
             sessionBuilder.setSessionActivity(pendingIntent);
         }
         mediaSession = sessionBuilder.build();
+    }
+
+    private class StudyMediaSessionCallback implements MediaSession.Callback {
+        @OptIn(markerClass = UnstableApi.class)
+        @NonNull
+        @Override
+        public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onPlaybackResumption(
+                @NonNull MediaSession mediaSession,
+                @NonNull MediaSession.ControllerInfo controller,
+                boolean isForPlayback
+        ) {
+            SharedPreferences prefs = getSharedPreferences(SESSION_CHECKPOINT_PREFS, Context.MODE_PRIVATE);
+            String rawQueue = prefs.getString(KEY_PERSISTED_QUEUE_JSON, null);
+            if (rawQueue == null || rawQueue.isEmpty()) {
+                return Futures.immediateFailedFuture(
+                        new UnsupportedOperationException("Nenhuma fila salva para retomada de reprodução.")
+                );
+            }
+
+            try {
+                JSONArray queueArr = new JSONArray(rawQueue);
+                File filesDir = getFilesDir();
+                String savedActiveId = prefs.getString("activeAudioId", null);
+                int savedStartIndex = prefs.getInt("startIndex", 0);
+                double savedPosSec = 0.0;
+                try {
+                    savedPosSec = Math.max(0.0, Double.parseDouble(prefs.getString("positionSec", "0")));
+                } catch (NumberFormatException ignored) {}
+                float savedRate = prefs.getFloat("playbackRate", 1.0f);
+                if (savedRate < 0.5f || savedRate > 3.0f) savedRate = 1.0f;
+                String savedRepeatMode = prefs.getString("repeatMode", "none");
+                boolean savedAutoPlayNext = prefs.getBoolean("autoPlayNext", true);
+
+                List<MediaItem> items = new ArrayList<>();
+                int matchedByIdIndex = -1;
+
+                for (int i = 0; i < queueArr.length(); i++) {
+                    JSONObject obj = queueArr.optJSONObject(i);
+                    if (obj == null) continue;
+                    String audioId = obj.optString("id", "");
+                    String customName = obj.optString("customName", "Áudio");
+                    String subjectName = obj.optString("subjectName", "Matéria");
+                    String relativePath = obj.optString("relativePath", "");
+                    if (audioId.isEmpty() || relativePath.isEmpty()) continue;
+
+                    File targetFile;
+                    try {
+                        targetFile = resolveSafeAudioFile(filesDir, relativePath);
+                    } catch (SecurityException | java.io.IOException secErr) {
+                        Log.w(TAG, "Arquivo ignorado na retomada por caminho inválido: " + secErr.getMessage());
+                        continue;
+                    }
+                    if (!targetFile.exists() || targetFile.length() == 0) {
+                        continue;
+                    }
+
+                    MediaMetadata meta = new MediaMetadata.Builder()
+                            .setTitle(customName)
+                            .setArtist(subjectName)
+                            .setAlbumTitle("Foco Áudio Concursos")
+                            .build();
+                    items.add(new MediaItem.Builder()
+                            .setMediaId(audioId)
+                            .setUri(Uri.fromFile(targetFile))
+                            .setMediaMetadata(meta)
+                            .build());
+
+                    if (savedActiveId != null && savedActiveId.equals(audioId)) {
+                        matchedByIdIndex = items.size() - 1;
+                    }
+                }
+
+                if (items.isEmpty()) {
+                    return Futures.immediateFailedFuture(
+                            new UnsupportedOperationException("Nenhum arquivo físico disponível para retomada.")
+                    );
+                }
+
+                int resolvedIndex = matchedByIdIndex >= 0
+                        ? matchedByIdIndex
+                        : Math.max(0, Math.min(savedStartIndex, items.size() - 1));
+                long startPosMs = Math.max(0L, Math.round(savedPosSec * 1000.0));
+
+                if (isForPlayback && player != null) {
+                    autoPlayNextEnabled = savedAutoPlayNext;
+                    player.setPauseAtEndOfMediaItems(!savedAutoPlayNext);
+                    player.setRepeatMode(mapRepeatModeFromStr(savedRepeatMode));
+                    player.setPlaybackParameters(new PlaybackParameters(savedRate));
+                    currentActiveAudioId = items.get(resolvedIndex).mediaId;
+                    lastRecordedPositionSec = startPosMs / 1000.0;
+                }
+
+                return Futures.immediateFuture(
+                        new MediaSession.MediaItemsWithStartPosition(items, resolvedIndex, startPosMs)
+                );
+            } catch (Exception e) {
+                Log.e(TAG, "Falha ao reconstruir fila em onPlaybackResumption: " + e.getMessage());
+                return Futures.immediateFailedFuture(e);
+            }
+        }
     }
 
     @Nullable

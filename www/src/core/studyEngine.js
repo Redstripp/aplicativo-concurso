@@ -106,7 +106,8 @@
       return mergeIntervals(intervals);
     }
     const rate = Math.max(0.5, Math.min(4.0, Number(playbackRate) || 1.0));
-    const maxAllowedAudioDelta = (maxWallClockStepSec * rate) + 0.15;
+    const safeWallClockStep = Math.max(0.2, Number(maxWallClockStepSec) || 1.05);
+    const maxAllowedAudioDelta = (safeWallClockStep * rate) + 0.15;
     const delta = e - s;
 
     // Salto manual na barra de progresso (seek) detectado: não preenche o intervalo pulado!
@@ -506,6 +507,92 @@
     };
   }
 
+  /**
+   * Calcula até qual segundo o áudio foi ouvido de forma contínua (sem lacunas)
+   * até o ponto em que ocorreu a interrupção.
+   */
+  function computeContinuousListenedUntil(listenedIntervals, stoppedAtSec) {
+    const merged = mergeIntervals(listenedIntervals);
+    if (merged.length === 0) return 0;
+    const stopPos = Math.max(0, Number(stoppedAtSec) || 0);
+    const startTol = COMPLETION_POLICY.MAX_START_OFFSET_TOLERANCE_SECONDS;
+
+    if (merged[0][0] <= startTol) {
+      return Number(Math.max(0, merged[0][1]).toFixed(3));
+    }
+    for (let i = 0; i < merged.length; i++) {
+      if (stopPos >= merged[i][0] - 0.5 && stopPos <= merged[i][1] + 0.5) {
+        return Number(Math.max(0, merged[i][1]).toFixed(3));
+      }
+    }
+    return Number(Math.max(0, merged[merged.length - 1][1]).toFixed(3));
+  }
+
+  /**
+   * Registra independentemente o momento exato de troca/interrupção do áudio,
+   * preservando currentTime e listenedIntervals e sem nunca marcar conclusão falsa.
+   */
+  function recordAudioInterruption(audio, opts = {}) {
+    if (!audio || audio.status === 'completed') return null;
+    const dur = Number(audio.duration) || 0;
+    const rawPos = (opts && opts.stoppedAtSec !== undefined && opts.stoppedAtSec !== null)
+      ? Number(opts.stoppedAtSec)
+      : (Number(audio.currentTime) || 0);
+    if (isNaN(rawPos) || rawPos <= 0) return null;
+
+    const safePos = dur > 0 ? Math.max(0, Math.min(dur, rawPos)) : Math.max(0, rawPos);
+    const continuousUntilSec = computeContinuousListenedUntil(audio.listenedIntervals || [], safePos);
+    const reason = (opts && opts.reason) ? String(opts.reason) : 'manual_skip';
+    const interruptedAt = (opts && opts.interruptedAt) ? String(opts.interruptedAt) : new Date().toISOString();
+
+    audio.currentTime = Number(safePos.toFixed(3));
+    audio.lastInterruption = {
+      stoppedAtSec: Number(safePos.toFixed(3)),
+      continuousUntilSec: Number(continuousUntilSec.toFixed(3)),
+      interruptedAt,
+      reason
+    };
+
+    const evalRes = evaluateAudioCompletion({
+      duration: audio.duration,
+      currentTime: audio.currentTime,
+      listenedIntervals: audio.listenedIntervals || [],
+      reachedNaturalEnd: false
+    });
+    audio.status = evalRes.status;
+    return audio.lastInterruption;
+  }
+
+  /**
+   * Resolve o segundo exato de retomada de um áudio ainda não concluído.
+   * Usa currentTime ou lastInterruption.stoppedAtSec e evita zerar para 00:00
+   * quando o áudio foi interrompido muito perto do final.
+   */
+  function resolveAudioResumePosition(audio) {
+    if (!audio || audio.status === 'completed') return 0;
+    const dur = Number(audio.duration) || 0;
+    const cur = Number(audio.currentTime) || 0;
+    const hasManualInterruption = Boolean(audio.lastInterruption && Number(audio.lastInterruption.stoppedAtSec) > 0);
+    const intrPos = hasManualInterruption ? Number(audio.lastInterruption.stoppedAtSec) : 0;
+    let target = cur > 0 ? cur : intrPos;
+    if (target <= 0 || isNaN(target)) return 0;
+    // Alternativa A: retrocesso de segurança de 3s SOMENTE em interrupção/troca manual perto do fim (< 3s)
+    // Nunca aplica em pausas normais, nunca abaixo de 0 e nunca altera lastInterruption nem currentTime.
+    if (hasManualInterruption && dur > 0 && (dur - target) < 3.0) {
+      target = Math.max(0, target - 3.0);
+    }
+    return Number(target.toFixed(3));
+  }
+
+  /**
+   * Limpa o aviso de interrupção exclusivamente após confirmação de conclusão natural.
+   */
+  function clearAudioInterruption(audio) {
+    if (audio && Object.prototype.hasOwnProperty.call(audio, 'lastInterruption')) {
+      delete audio.lastInterruption;
+    }
+  }
+
   return {
     COMPLETION_POLICY,
     DAYS_OF_WEEK,
@@ -520,6 +607,10 @@
     recoverAfterUnexpectedStop,
     getTodayStudyOverview,
     getLocalDateISO,
-    formatListPT
+    formatListPT,
+    computeContinuousListenedUntil,
+    recordAudioInterruption,
+    resolveAudioResumePosition,
+    clearAudioInterruption
   };
 });

@@ -73,6 +73,20 @@
             </intent-filter>
         </service>
 
+        <!--
+          RECEPTOR OFICIAL DE BOTÕES DE MÍDIA (Media3 / Bluetooth)
+          Permite que o Android redirecione eventos de botão físico de fones Bluetooth
+          (ACTION_MEDIA_BUTTON) para o StudyAudioMediaService mesmo após pausa ou
+          encerramento do serviço, acionando onPlaybackResumption().
+        -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

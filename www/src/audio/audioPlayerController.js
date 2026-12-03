@@ -112,7 +112,8 @@
         const prev = merged[merged.length - 1];
         const incRate = Math.max(0.5, Number(copy.playbackRate) || 1);
         const incDelta = Number(copy.endSec) - Number(copy.startSec);
-        const maxSingleStep = (1.15 * incRate) + 0.25;
+        const incWall = Math.max(0.25, Math.min(3.5, Number(copy.wallClockDeltaSec) || 1.15));
+        const maxSingleStep = (Math.max(1.15, incWall) * incRate) + 0.25;
         if (
           prev.type === 'tick' &&
           prev.audioId === copy.audioId &&
@@ -189,7 +190,8 @@
         if (audio) {
           const rate = Number(event.playbackRate) || state.playbackState.playbackRate || 1.0;
           const coalescedSteps = Math.max(1, Number(event.coalescedTicks) || 1);
-          const maxWallStep = coalescedSteps > 1 ? (coalescedSteps * 1.15) : 1.05;
+          const singleWallStep = (Number(event.wallClockDeltaSec) > 0) ? Math.max(0.25, Math.min(3.5, Number(event.wallClockDeltaSec))) : 1.05;
+          const maxWallStep = coalescedSteps > 1 ? Math.max(coalescedSteps * 1.15, singleWallStep) : singleWallStep;
           const prevUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], audio.duration);
           audio.listenedIntervals = StudyEngine.recordPlaybackTick(audio.listenedIntervals || [], event.startSec, event.endSec, rate, maxWallStep);
           const newUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals, audio.duration);
@@ -259,6 +261,9 @@
             audio.status = 'completed';
             audio.completedAt = new Date().toISOString();
             audio.currentTime = 0;
+            if (typeof StudyEngine.clearAudioInterruption === 'function') {
+              StudyEngine.clearAudioInterruption(audio);
+            }
           } else {
             audio.status = evalRes.status;
             audio.currentTime = finalPos;
@@ -286,17 +291,32 @@
         }
       } else if (event.type === 'manualSkipped') {
         const prevAudio = state.audios.find(a => a.id === event.previousAudioId);
+        let recordedInterruption = null;
         if (prevAudio && prevAudio.status !== 'completed') {
-          prevAudio.currentTime = Number(event.stoppedPositionSec) || prevAudio.currentTime || 0;
-          prevAudio.status = StudyEngine.evaluateAudioCompletion({
-            duration: prevAudio.duration, currentTime: prevAudio.currentTime, listenedIntervals: prevAudio.listenedIntervals || [], reachedNaturalEnd: false
-          }).status;
+          const stoppedAt = Number(event.stoppedPositionSec) || prevAudio.currentTime || 0;
+          if (typeof StudyEngine.recordAudioInterruption === 'function') {
+            recordedInterruption = StudyEngine.recordAudioInterruption(prevAudio, {
+              stoppedAtSec: stoppedAt,
+              reason: 'manual_skip_native',
+              interruptedAt: new Date(event.emittedAtMs || Date.now()).toISOString()
+            });
+          } else {
+            prevAudio.currentTime = stoppedAt;
+            prevAudio.status = StudyEngine.evaluateAudioCompletion({
+              duration: prevAudio.duration, currentTime: prevAudio.currentTime, listenedIntervals: prevAudio.listenedIntervals || [], reachedNaturalEnd: false
+            }).status;
+          }
         }
         if (event.nextAudioId) {
+          const nextAudio = state.audios.find(a => a.id === event.nextAudioId);
+          const nextResumePos = (nextAudio && typeof StudyEngine.resolveAudioResumePosition === 'function')
+            ? StudyEngine.resolveAudioResumePosition(nextAudio)
+            : 0;
           state.playbackState.activeAudioId = event.nextAudioId;
-          state.playbackState.currentTime = 0;
+          if (nextAudio) state.playbackState.activeSubjectId = nextAudio.subjectId;
+          state.playbackState.currentTime = nextResumePos;
         }
-        outcome = { handled: true, type: 'manualSkipped', previousAudioStatus: prevAudio ? prevAudio.status : null, nextAudioId: event.nextAudioId };
+        outcome = { handled: true, type: 'manualSkipped', previousAudioStatus: prevAudio ? prevAudio.status : null, nextAudioId: event.nextAudioId, lastInterruption: recordedInterruption };
       } else if (event.type === 'loopJump') {
         const pos = Number(event.currentPositionSec);
         if (!isNaN(pos)) {

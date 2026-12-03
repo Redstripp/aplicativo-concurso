@@ -1348,7 +1348,26 @@
       const audioObj = appState.audios.find(a => a.id === audioId);
       if (!audioObj) return;
 
-      const resumeTime = (audioObj.status !== 'completed' && audioObj.currentTime > 0 && audioObj.currentTime < audioObj.duration - 0.5) ? audioObj.currentTime : 0;
+      // Registra interrupção do áudio anterior caso o usuário tenha trocado de faixa antes de concluir
+      const prevActiveId = appState.playbackState.activeAudioId;
+      if (prevActiveId && prevActiveId !== audioObj.id) {
+        const prevAudio = appState.audios.find(a => a.id === prevActiveId);
+        if (prevAudio && prevAudio.status !== 'completed') {
+          const prevPos = isNativeAudioActive()
+            ? (Number(appState.playbackState.currentTime) || Number(prevAudio.currentTime) || 0)
+            : (Number(audioEl.currentTime) || Number(prevAudio.currentTime) || 0);
+          if (prevPos > 0 && typeof StudyEngine.recordAudioInterruption === 'function') {
+            StudyEngine.recordAudioInterruption(prevAudio, {
+              stoppedAtSec: prevPos,
+              reason: 'manual_skip_app'
+            });
+          }
+        }
+      }
+
+      const resumeTime = (typeof StudyEngine.resolveAudioResumePosition === 'function')
+        ? StudyEngine.resolveAudioResumePosition(audioObj)
+        : ((audioObj.status !== 'completed' && audioObj.currentTime > 0 && audioObj.currentTime < audioObj.duration - 0.5) ? audioObj.currentTime : 0);
       loopPointA = null;
       loopPointB = null;
       appState.playbackState.activeAudioId = audioObj.id;
@@ -1546,6 +1565,55 @@
       log.secondsListened = Number((log.secondsListened + secondsDelta).toFixed(2));
     }
 
+    // Atualizador visual independente de 250ms (SOMENTE visual — nunca grava listenedIntervals nem studyLogs)
+    let visualProgressTimer = null;
+    let visualAnchorAudioId = null;
+    let visualAnchorPosSec = 0;
+    let visualAnchorWallMs = 0;
+
+    function stopVisualProgressLoop() {
+      if (visualProgressTimer) {
+        clearInterval(visualProgressTimer);
+        visualProgressTimer = null;
+      }
+    }
+
+    function syncVisualProgressAnchor(audioId, posSec, isPlayingNow) {
+      visualAnchorAudioId = audioId || null;
+      visualAnchorPosSec = Math.max(0, Number(posSec) || 0);
+      visualAnchorWallMs = Date.now();
+      if (isNativeAudioActive() && isPlayingNow && audioId && document.visibilityState === 'visible') {
+        if (!visualProgressTimer) {
+          visualProgressTimer = setInterval(() => {
+            if (!isNativeAudioActive() || !appState.playbackState.isPlaying || document.visibilityState !== 'visible') {
+              stopVisualProgressLoop();
+              return;
+            }
+            const activeId = appState.playbackState.activeAudioId;
+            if (!activeId || activeId !== visualAnchorAudioId) return;
+            const aObj = appState.audios.find(a => a.id === activeId);
+            if (!aObj) return;
+            const dur = aObj.duration || 1;
+            const rate = Number(appState.playbackState.playbackRate) || 1;
+            const elapsedSec = Math.max(0, (Date.now() - visualAnchorWallMs) / 1000);
+            const visualCur = Math.min(dur, visualAnchorPosSec + (elapsedSec * rate));
+            const visualPct = Math.min(100, Math.max(0, (visualCur / dur) * 100));
+            const sub = appState.subjects.find(s => s.id === aObj.subjectId);
+            const barEl = document.getElementById('miniPlayerProgressBar');
+            if (barEl) barEl.style.width = visualPct + '%';
+            const metaEl = document.getElementById('miniPlayerMeta');
+            if (metaEl) metaEl.textContent = (sub ? sub.name : 'Matéria') + ' • ' + formatSecondsMMSS(visualCur) + ' / ' + formatSecondsMMSS(dur);
+            const timeEl = document.getElementById('fullPlayerCurrentTime');
+            if (timeEl) timeEl.textContent = formatSecondsMMSS(visualCur);
+            const sliderEl = document.getElementById('fullPlayerSeekBar') || document.getElementById('fullPlayerProgressSlider');
+            if (sliderEl && !sliderEl.matches(':active')) sliderEl.value = String(visualPct);
+          }, 250);
+        }
+      } else {
+        stopVisualProgressLoop();
+      }
+    }
+
     function renderPlayerUI() {
       const activeId = appState.playbackState.activeAudioId;
       const audioObj = appState.audios.find(a => a.id === activeId);
@@ -1596,6 +1664,46 @@
       document.getElementById('fullPlayerAudioTitle').textContent = audioObj.customName;
       document.getElementById('fullPlayerOriginalFile').textContent = audioObj.originalFileName;
       document.getElementById('fullPlayerCurrentTime').textContent = formatSecondsMMSS(cur);
+      syncVisualProgressAnchor(audioObj.id, cur, isPlaying);
+
+      // Observação visual de interrupção (independente do progresso normal; some apenas após conclusão natural)
+      (function renderInterruptionNotice() {
+        const anchorEl = document.getElementById('fullPlayerOriginalFile');
+        if (!anchorEl || !anchorEl.parentNode) return;
+        let noticeEl = document.getElementById('fullPlayerInterruptionNotice');
+        if (!noticeEl) {
+          noticeEl = document.createElement('div');
+          noticeEl.id = 'fullPlayerInterruptionNotice';
+          noticeEl.style.cssText = 'margin-top:6px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.35;background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);display:none;cursor:pointer;';
+          anchorEl.parentNode.insertBefore(noticeEl, anchorEl.nextSibling);
+        }
+        const intr = (audioObj.status !== 'completed' && audioObj.lastInterruption && Number(audioObj.lastInterruption.stoppedAtSec) > 0)
+          ? audioObj.lastInterruption
+          : null;
+        if (intr) {
+          const stopStr = formatSecondsMMSS(intr.stoppedAtSec);
+          const contStr = formatSecondsMMSS(intr.continuousUntilSec || 0);
+          noticeEl.textContent = 'Interrompido em ' + stopStr + ' · Ouvido sem interrupção até ' + contStr;
+          noticeEl.title = 'Toque para voltar ao ponto onde a aula foi interrompida';
+          noticeEl.style.display = 'block';
+          noticeEl.onclick = function () {
+            const target = typeof StudyEngine.resolveAudioResumePosition === 'function'
+              ? StudyEngine.resolveAudioResumePosition(audioObj)
+              : intr.stoppedAtSec;
+            if (isNativeAudioActive()) {
+              getNativeAudioPlugin().seekTo({ positionSec: target }).catch(() => {});
+            } else if (audioEl) {
+              audioEl.currentTime = target;
+            }
+            appState.playbackState.currentTime = target;
+            lastAudioTickTime = target;
+            renderPlayerUI();
+          };
+        } else {
+          noticeEl.style.display = 'none';
+          noticeEl.onclick = null;
+        }
+      })();
       document.getElementById('fullPlayerTotalDuration').textContent = formatSecondsMMSS(dur);
 
       if (!isUserSeekingSlider) {
