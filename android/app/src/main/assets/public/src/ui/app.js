@@ -1658,6 +1658,8 @@
             if (metaEl) metaEl.textContent = (sub ? sub.name : 'Matéria') + ' • ' + formatSecondsMMSS(visualCur) + ' / ' + formatSecondsMMSS(dur);
             const timeEl = document.getElementById('fullPlayerCurrentTime');
             if (timeEl) timeEl.textContent = formatSecondsMMSS(visualCur);
+            const drvTimeEl = document.getElementById('drivingModeTime');
+            if (drvTimeEl) drvTimeEl.textContent = formatSecondsMMSS(visualCur) + ' / ' + formatSecondsMMSS(dur);
             const sliderEl = document.getElementById('fullPlayerSeekSlider');
             if (sliderEl && !isUserSeekingSlider) { sliderEl.max = String(dur); sliderEl.value = String(visualCur); }
           }, 250);
@@ -1718,6 +1720,69 @@
       document.getElementById('fullPlayerOriginalFile').textContent = audioObj.originalFileName;
       document.getElementById('fullPlayerCurrentTime').textContent = formatSecondsMMSS(cur);
       syncVisualProgressAnchor(audioObj.id, cur, isPlaying);
+
+      // Bloco 3: Botão e tela de Modo Direção / Academia (alto contraste + botões grandes)
+      (function renderDrivingModeUI() {
+        const autoNextBtn = document.getElementById('btnToggleAutoPlayNext');
+        if (autoNextBtn && autoNextBtn.parentNode && !document.getElementById('btnOpenDrivingMode')) {
+          const drvBtn = document.createElement('button');
+          drvBtn.type = 'button';
+          drvBtn.id = 'btnOpenDrivingMode';
+          drvBtn.textContent = 'Modo Direção / Academia';
+          drvBtn.style.cssText = 'width:100%;margin-top:8px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:#18181c;color:#f4f4f5;font-size:13px;font-weight:700;cursor:pointer;';
+          drvBtn.onclick = () => {
+            const ov = document.getElementById('drivingModeOverlay');
+            if (ov) ov.style.display = 'flex';
+          };
+          autoNextBtn.parentNode.parentNode.insertBefore(drvBtn, autoNextBtn.parentNode.nextSibling);
+        }
+
+        let overlay = document.getElementById('drivingModeOverlay');
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.id = 'drivingModeOverlay';
+          overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000000;color:#ffffff;display:none;flex-direction:column;justify-content:space-between;padding:24px 20px calc(28px + env(safe-area-inset-bottom, 0px));box-sizing:border-box;';
+          overlay.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">' +
+              '<div id="drivingModeSubject" style="font-size:15px;font-weight:700;color:#a1a1aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Matéria</div>' +
+              '<button type="button" id="btnCloseDrivingMode" style="padding:10px 18px;border-radius:12px;border:2px solid #ffffff;background:#18181c;color:#ffffff;font-size:15px;font-weight:800;cursor:pointer;">Sair</button>' +
+            '</div>' +
+            '<div style="text-align:center;padding:12px 4px;">' +
+              '<div id="drivingModeTitle" style="font-size:22px;font-weight:800;line-height:1.25;color:#ffffff;margin-bottom:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">Áudio</div>' +
+              '<div id="drivingModeTime" style="font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;color:#fcd34d;">00:00 / 00:00</div>' +
+            '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:16px;align-items:center;width:100%;">' +
+              '<button type="button" id="btnDrivingPlayPause" style="width:132px;height:132px;border-radius:999px;border:none;background:#ffffff;color:#000000;font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 8px 30px rgba(255,255,255,0.22);">PLAY</button>' +
+              '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;">' +
+                '<button type="button" id="btnDrivingBack15" style="height:76px;border-radius:16px;border:2px solid rgba(255,255,255,0.28);background:#18181c;color:#ffffff;font-size:22px;font-weight:800;cursor:pointer;">-15s</button>' +
+                '<button type="button" id="btnDrivingFwd15" style="height:76px;border-radius:16px;border:2px solid rgba(255,255,255,0.28);background:#18181c;color:#ffffff;font-size:22px;font-weight:800;cursor:pointer;">+15s</button>' +
+              '</div>' +
+              '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;">' +
+                '<button type="button" id="btnDrivingPrev" style="height:76px;border-radius:16px;border:2px solid rgba(255,255,255,0.28);background:#18181c;color:#ffffff;font-size:20px;font-weight:800;cursor:pointer;">Anterior</button>' +
+                '<button type="button" id="btnDrivingNext" style="height:76px;border-radius:16px;border:2px solid rgba(255,255,255,0.28);background:#18181c;color:#ffffff;font-size:20px;font-weight:800;cursor:pointer;">Próxima</button>' +
+              '</div>' +
+            '</div>';
+          document.body.appendChild(overlay);
+          document.getElementById('btnCloseDrivingMode').onclick = () => { overlay.style.display = 'none'; };
+          document.getElementById('btnDrivingPlayPause').onclick = () => {
+            const fullBtn = document.getElementById('btnFullPlayPause');
+            if (fullBtn) fullBtn.click();
+          };
+          document.getElementById('btnDrivingBack15').onclick = () => seekRelative(-15);
+          document.getElementById('btnDrivingFwd15').onclick = () => seekRelative(15);
+          document.getElementById('btnDrivingPrev').onclick = () => skipTrack(-1);
+          document.getElementById('btnDrivingNext').onclick = () => skipTrack(1);
+        }
+
+        const drvSub = document.getElementById('drivingModeSubject');
+        const drvTitle = document.getElementById('drivingModeTitle');
+        const drvTime = document.getElementById('drivingModeTime');
+        const drvPlay = document.getElementById('btnDrivingPlayPause');
+        if (drvSub) drvSub.textContent = sub ? sub.name : 'Matéria';
+        if (drvTitle) drvTitle.textContent = audioObj.customName;
+        if (drvTime) drvTime.textContent = formatSecondsMMSS(cur) + ' / ' + formatSecondsMMSS(dur);
+        if (drvPlay) drvPlay.textContent = isPlaying ? 'PAUSAR' : 'TOCAR';
+      })();
 
       // Observação visual de interrupção (independente do progresso normal; some apenas após conclusão natural)
       (function renderInterruptionNotice() {
