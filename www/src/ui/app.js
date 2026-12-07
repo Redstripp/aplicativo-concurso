@@ -1605,8 +1605,8 @@
             if (metaEl) metaEl.textContent = (sub ? sub.name : 'Matéria') + ' • ' + formatSecondsMMSS(visualCur) + ' / ' + formatSecondsMMSS(dur);
             const timeEl = document.getElementById('fullPlayerCurrentTime');
             if (timeEl) timeEl.textContent = formatSecondsMMSS(visualCur);
-            const sliderEl = document.getElementById('fullPlayerSeekBar') || document.getElementById('fullPlayerProgressSlider');
-            if (sliderEl && !sliderEl.matches(':active')) sliderEl.value = String(visualPct);
+            const sliderEl = document.getElementById('fullPlayerSeekSlider');
+            if (sliderEl && !isUserSeekingSlider) { sliderEl.max = String(dur); sliderEl.value = String(visualCur); }
           }, 250);
         }
       } else {

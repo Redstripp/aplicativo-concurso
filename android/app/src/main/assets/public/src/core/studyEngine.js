@@ -36,7 +36,7 @@
     MAX_TECHNICAL_TOLERANCE_SECONDS: 2.0, // Tolerância técnica máxima exclusivamente no encerramento da faixa
     DEFAULT_TECHNICAL_TOLERANCE_SECONDS: 1.5, // Tolerância padrão no encerramento natural (1.5s)
     MAX_START_OFFSET_TOLERANCE_SECONDS: 0.5, // Tolerância máxima para o primeiro frame de áudio no início (0.5s)
-    MERGE_ADJACENCY_EPSILON_SECONDS: 0.12, // Colagem apenas para jitter normal de ticks consecutivos (<= 0.35s)
+    MERGE_ADJACENCY_EPSILON_SECONDS: 0.22, // Colagem apenas para jitter normal de ticks consecutivos (<= 0.35s)
     VERIFICATION_LIMITATION_NOTICE:
       'O sistema verifica a reprodução registrada pelo player e a cobertura integral e sem lacunas internas dos intervalos de tempo do arquivo (com tolerância técnica máxima de 1 a 2 segundos exclusivamente no encerramento natural), mas não consegue determinar se você estava prestando atenção ou se o áudio estava efetivamente audível para você.'
   });
