@@ -166,7 +166,8 @@
     let lastPausedTimestampMs = null;
     let currentResumeSessionId = 'resume_boot_' + Date.now();
     let sessionRecoveryCoordinator = null;
-    let interleavedQueueIds = null; // Array de audioIds quando o Modo Revisão Intercalada está ativo
+    let interleavedQueueIds = null;
+ if (appState && appState.playbackState) appState.playbackState.interleavedQueueIds = null; // Array de audioIds quando o Modo Revisão Intercalada está ativo
     let pendingRecallAudioId = null;
     let selectedRecallScore = 2;
     let pomoState = { active: false, phase: 'focus', focusMin: 25, breakMin: 5, phaseEndsAtMs: null, intervalId: null };
@@ -1595,6 +1596,7 @@
             return;
           } else {
             interleavedQueueIds = null;
+            if (appState && appState.playbackState) appState.playbackState.interleavedQueueIds = null;
             showToast('Fila de Revisão Intercalada concluída!', 'info');
             renderPlayerUI();
             return;
@@ -1670,6 +1672,9 @@
     }
 
     function renderPlayerUI() {
+      if (!interleavedQueueIds && appState && appState.playbackState && Array.isArray(appState.playbackState.interleavedQueueIds) && appState.playbackState.interleavedQueueIds.length > 0) {
+        interleavedQueueIds = appState.playbackState.interleavedQueueIds.slice();
+      }
       const activeId = appState.playbackState.activeAudioId;
       const audioObj = appState.audios.find(a => a.id === activeId);
       const isPlaying = isNativeAudioActive() ? Boolean(appState.playbackState.isPlaying && activeId) : (!audioEl.paused && Boolean(activeId));
@@ -1946,6 +1951,7 @@
       }
 
       interleavedQueueIds = queue;
+      if (appState && appState.playbackState) appState.playbackState.interleavedQueueIds = Array.isArray(queue) ? queue.slice() : null;
       startPlayingAudio(queue[0], true);
       document.getElementById('fullPlayerModal').classList.remove('hidden');
       showToast(`Revisão Intercalada iniciada (${queue.length} áudios alternados entre ${buckets.length} matéria(s))!`);
@@ -2830,6 +2836,7 @@
       document.getElementById('btnStartInterleavedReview').addEventListener('click', startInterleavedReviewSession);
       document.getElementById('btnExitInterleavedMode').addEventListener('click', () => {
         interleavedQueueIds = null;
+        if (appState && appState.playbackState) appState.playbackState.interleavedQueueIds = null;
         renderPlayerUI();
         showToast('Modo Intercalado encerrado.', 'info');
       });

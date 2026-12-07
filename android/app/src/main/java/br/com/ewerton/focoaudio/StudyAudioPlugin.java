@@ -953,7 +953,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                     double lastEnd = last.optDouble("endSec", -1.0);
                     double incStart = data.optDouble("startSec", -1.0);
                     double incEnd = data.optDouble("endSec", -1.0);
-                    double incWall = Math.max(0.25, Math.min(3.5, data.optDouble("wallClockDeltaSec", 1.15)));
+                    double incWall = Math.max(0.25, Math.min(3600.0, data.optDouble("wallClockDeltaSec", 1.15)));
                     double maxSingleStep = (Math.max(1.15, incWall) * Math.max(0.5, incRate)) + 0.25;
                     if (lastAudio.equals(incAudio)
                             && Math.abs(lastRate - incRate) < 0.01

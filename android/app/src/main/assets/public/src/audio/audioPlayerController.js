@@ -112,7 +112,7 @@
         const prev = merged[merged.length - 1];
         const incRate = Math.max(0.5, Number(copy.playbackRate) || 1);
         const incDelta = Number(copy.endSec) - Number(copy.startSec);
-        const incWall = Math.max(0.25, Math.min(3.5, Number(copy.wallClockDeltaSec) || 1.15));
+        const incWall = Math.max(0.25, Math.min(3600.0, Number(copy.wallClockDeltaSec) || 1.15));
         const maxSingleStep = (Math.max(1.15, incWall) * incRate) + 0.25;
         if (
           prev.type === 'tick' &&
@@ -190,7 +190,7 @@
         if (audio) {
           const rate = Number(event.playbackRate) || state.playbackState.playbackRate || 1.0;
           const coalescedSteps = Math.max(1, Number(event.coalescedTicks) || 1);
-          const singleWallStep = (Number(event.wallClockDeltaSec) > 0) ? Math.max(0.25, Math.min(3.5, Number(event.wallClockDeltaSec))) : 1.05;
+          const singleWallStep = (Number(event.wallClockDeltaSec) > 0) ? Math.max(0.25, Math.min(3600.0, Number(event.wallClockDeltaSec))) : 1.05;
           const maxWallStep = coalescedSteps > 1 ? Math.max(coalescedSteps * 1.15, singleWallStep) : singleWallStep;
           const prevUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], audio.duration);
           audio.listenedIntervals = StudyEngine.recordPlaybackTick(audio.listenedIntervals || [], event.startSec, event.endSec, rate, maxWallStep);

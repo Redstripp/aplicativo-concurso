@@ -129,7 +129,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                 double lastEnd = last.optDouble("endSec", -1.0);
                 double incStart = incoming.optDouble("startSec", -1.0);
                 double incEnd = incoming.optDouble("endSec", -1.0);
-                double incWall = Math.max(0.25, Math.min(3.5, incoming.optDouble("wallClockDeltaSec", 1.15)));
+                double incWall = Math.max(0.25, Math.min(3600.0, incoming.optDouble("wallClockDeltaSec", 1.15)));
                 double maxSingleStep = (Math.max(1.15, incWall) * Math.max(0.5, incRate)) + 0.25;
                 if (lastAudio.equals(incAudio)
                         && Math.abs(lastRate - incRate) < 0.01
@@ -672,7 +672,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                     }
                     long nowWallMs = SystemClock.elapsedRealtime();
                     double wallClockDeltaSec = (lastTickWallClockMs > 0L)
-                            ? Math.max(0.05, Math.min(3.5, (nowWallMs - lastTickWallClockMs) / 1000.0))
+                            ? Math.max(0.05, Math.min(3600.0, (nowWallMs - lastTickWallClockMs) / 1000.0))
                             : 1.05;
                     if (audioId.equals(currentActiveAudioId) && nowSec > lastRecordedPositionSec) {
                         emitTick(audioId, lastRecordedPositionSec, nowSec, rate, wallClockDeltaSec);
