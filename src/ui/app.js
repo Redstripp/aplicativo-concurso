@@ -707,6 +707,59 @@
       const listEl = document.getElementById('librarySubjectsList');
       listEl.innerHTML = '';
 
+      // Bloco 2: Painel rápido de aulas interrompidas ou com lacunas (1 toque para retomar)
+      (function renderInterruptedQuickFilter() {
+        if (!listEl || !listEl.parentNode || typeof StudyEngine.getInterruptedOrGappedAudios !== 'function') return;
+        const items = StudyEngine.getInterruptedOrGappedAudios(appState);
+        let panel = document.getElementById('libraryInterruptedPanel');
+        if (items.length === 0) {
+          if (panel) panel.style.display = 'none';
+          return;
+        }
+        if (!panel) {
+          panel = document.createElement('div');
+          panel.id = 'libraryInterruptedPanel';
+          panel.style.cssText = 'margin:0 0 12px 0;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);';
+          panel.dataset.expanded = 'false';
+          listEl.parentNode.insertBefore(panel, listEl);
+        }
+        panel.style.display = 'block';
+        const expanded = panel.dataset.expanded === 'true';
+        const headerHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+          '<span style="font-size:13px;font-weight:700;color:#fcd34d;">Aulas interrompidas / com lacunas (' + items.length + ')</span>' +
+          '<button type="button" id="btnToggleInterruptedPanel" style="padding:4px 10px;border-radius:8px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.18);color:#fef3c7;font-size:12px;font-weight:600;cursor:pointer;">' + (expanded ? 'Ocultar' : 'Ver lista') + '</button>' +
+          '</div>';
+        let rowsHtml = '';
+        if (expanded) {
+          rowsHtml = '<div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">' + items.map(it => {
+            const detail = it.hasInterruption
+              ? ('Interrompido em ' + formatSecondsMMSS(it.stoppedAtSec) + (it.hasGaps ? ' · c/ lacuna' : ''))
+              : ('Cobertura ' + it.coverageRatio + '% (c/ lacuna)');
+            return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:rgba(24,24,28,0.85);border:1px solid rgba(255,255,255,0.08);">' +
+              '<div style="min-width:0;flex:1;">' +
+                '<div style="font-size:13px;font-weight:600;color:#f4f4f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(it.audio.customName) + '</div>' +
+                '<div style="font-size:11px;color:#a1a1aa;">' + escapeHtml(it.subjectName) + ' • ' + escapeHtml(detail) + '</div>' +
+              '</div>' +
+              '<button type="button" data-resume-interrupted-id="' + escapeHtml(it.audio.id) + '" style="flex-shrink:0;padding:6px 10px;border-radius:8px;border:none;background:#f59e0b;color:#111114;font-size:12px;font-weight:700;cursor:pointer;">Retomar</button>' +
+            '</div>';
+          }).join('') + '</div>';
+        }
+        panel.innerHTML = headerHtml + rowsHtml;
+        const toggleBtn = document.getElementById('btnToggleInterruptedPanel');
+        if (toggleBtn) {
+          toggleBtn.onclick = () => {
+            panel.dataset.expanded = expanded ? 'false' : 'true';
+            renderLibraryTab();
+          };
+        }
+        panel.querySelectorAll('[data-resume-interrupted-id]').forEach(btn => {
+          btn.onclick = () => {
+            const aid = btn.getAttribute('data-resume-interrupted-id');
+            if (aid) startPlayingAudio(aid, true);
+          };
+        });
+      })();
+
       if (appState.subjects.length === 0) {
         listEl.innerHTML = `
           <div class="card" style="grid-column: 1 / -1; text-align:center; padding:24px;">

@@ -604,6 +604,40 @@
     }
   }
 
+  /**
+   * Retorna todas as aulas ainda não concluídas que possuem registro de interrupção
+   * manual (lastInterruption) ou lacunas internas detectadas em listenedIntervals.
+   */
+  function getInterruptedOrGappedAudios(state) {
+    if (!state || !Array.isArray(state.audios)) return [];
+    const subjectsById = new Map((Array.isArray(state.subjects) ? state.subjects : []).map(s => [s.id, s]));
+    const results = [];
+    for (const audio of state.audios) {
+      if (!audio || audio.status === 'completed') continue;
+      const hasInterruption = Boolean(audio.lastInterruption && Number(audio.lastInterruption.stoppedAtSec) > 0);
+      const evalRes = evaluateAudioCompletion({
+        duration: audio.duration || 0,
+        currentTime: audio.currentTime || 0,
+        listenedIntervals: audio.listenedIntervals || [],
+        reachedNaturalEnd: false
+      });
+      const hasGaps = Boolean(evalRes.hasInternalGaps && Array.isArray(audio.listenedIntervals) && audio.listenedIntervals.length > 0);
+      if (!hasInterruption && !hasGaps) continue;
+
+      const sub = subjectsById.get(audio.subjectId);
+      results.push({
+        audio,
+        subjectName: sub ? sub.name : 'Matéria',
+        hasInterruption,
+        hasGaps,
+        stoppedAtSec: hasInterruption ? Number(audio.lastInterruption.stoppedAtSec) : (Number(audio.currentTime) || 0),
+        coverageRatio: evalRes.coverageRatio,
+        resumePositionSec: resolveAudioResumePosition(audio)
+      });
+    }
+    return results;
+  }
+
   return {
     COMPLETION_POLICY,
     DAYS_OF_WEEK,
@@ -622,6 +656,7 @@
     computeContinuousListenedUntil,
     recordAudioInterruption,
     resolveAudioResumePosition,
-    clearAudioInterruption
+    clearAudioInterruption,
+    getInterruptedOrGappedAudios
   };
 });
