@@ -580,6 +580,17 @@
     // Nunca aplica em pausas normais, nunca abaixo de 0 e nunca altera lastInterruption nem currentTime.
     if (hasManualInterruption && dur > 0 && (dur - target) < 3.0) {
       target = Math.max(0, target - 3.0);
+    } else if (!hasManualInterruption && dur > 0 && (dur - target) <= 0.5) {
+      // Terminou no final exato com lacunas (sem concluir e sem interrupção manual):
+      // evita loop infinito de término imediato direcionando para a primeira lacuna real ou 00:00
+      const merged = mergeIntervals(audio.listenedIntervals || []);
+      if (merged.length === 0 || merged[0][0] > COMPLETION_POLICY.MAX_START_OFFSET_TOLERANCE_SECONDS) {
+        target = 0;
+      } else if (merged.length > 1) {
+        target = Math.max(0, merged[0][1] - 1.5);
+      } else {
+        target = Math.max(0, dur - 3.0);
+      }
     }
     return Number(target.toFixed(3));
   }

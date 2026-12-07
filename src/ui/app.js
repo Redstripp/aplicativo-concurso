@@ -1356,7 +1356,7 @@
           const prevPos = isNativeAudioActive()
             ? (Number(appState.playbackState.currentTime) || Number(prevAudio.currentTime) || 0)
             : (Number(audioEl.currentTime) || Number(prevAudio.currentTime) || 0);
-          if (prevPos > 0 && typeof StudyEngine.recordAudioInterruption === 'function') {
+          if (prevPos >= 1.5 && typeof StudyEngine.recordAudioInterruption === 'function') {
             StudyEngine.recordAudioInterruption(prevAudio, {
               stoppedAtSec: prevPos,
               reason: 'manual_skip_app'
@@ -2019,7 +2019,7 @@
       if (Array.isArray(interleavedQueueIds) && interleavedQueueIds.length > 0) {
         const nextIdx = interleavedQueueIds.indexOf(activeId) + dir;
         if (nextIdx >= 0 && nextIdx < interleavedQueueIds.length) startPlayingAudio(interleavedQueueIds[nextIdx], true);
-        else showToast('Fim da fila intercalada.', 'info');
+        else showToast(dir > 0 ? 'Fim da fila intercalada.' : 'Início da fila intercalada.', 'info');
         return;
       }
       const list = appState.audios.filter(a => a.subjectId === cur.subjectId).sort((a, b) => a.order - b.order);

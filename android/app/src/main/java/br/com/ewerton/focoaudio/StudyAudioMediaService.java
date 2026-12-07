@@ -673,7 +673,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                     long nowWallMs = SystemClock.elapsedRealtime();
                     double wallClockDeltaSec = (lastTickWallClockMs > 0L)
                             ? Math.max(0.05, Math.min(3.5, (nowWallMs - lastTickWallClockMs) / 1000.0))
-                            : (PROGRESS_TICK_INTERVAL_MS / 1000.0);
+                            : 1.05;
                     if (audioId.equals(currentActiveAudioId) && nowSec > lastRecordedPositionSec) {
                         emitTick(audioId, lastRecordedPositionSec, nowSec, rate, wallClockDeltaSec);
                     }
@@ -787,7 +787,7 @@ public class StudyAudioMediaService extends MediaSessionService {
 
                 currentActiveAudioId = nextAudioId;
                 lastRecordedPositionSec = restoredNextPosSec;
-                lastTickWallClockMs = SystemClock.elapsedRealtime();
+                lastTickWallClockMs = 0L;
                 persistSessionCheckpoint(true);
             }
 
