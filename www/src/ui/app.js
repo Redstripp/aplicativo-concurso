@@ -211,36 +211,14 @@
       });
     }
 
-    function formatSecondsMMSS(sec) {
-      const s = Math.max(0, Math.round(Number(sec) || 0));
-      const hrs = Math.floor(s / 3600);
-      const mins = Math.floor((s % 3600) / 60);
-      const rem = s % 60;
-      if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-      return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-    }
-
-    function formatDurationHuman(sec) {
-      const s = Math.max(0, Math.round(Number(sec) || 0));
-      const hrs = Math.floor(s / 3600);
-      const mins = Math.floor((s % 3600) / 60);
-      const rem = s % 60;
-      if (hrs > 0) return `${hrs}h ${mins}m`;
-      if (mins > 0) return `${mins}m ${String(rem).padStart(2, '0')}s`;
-      return `${rem}s`;
-    }
-
+    // Delegados ao módulo dedicado src/ui/uiFormatters.js (Bloco 4 — modularização gradual)
+    const formatSecondsMMSS = (sec) => UIFormatters.formatSecondsMMSS(sec);
+    const formatDurationHuman = (sec) => UIFormatters.formatDurationHuman(sec);
     function escapeHtml(str) {
+      if (typeof UIFormatters !== 'undefined') return UIFormatters.escapeHtml(str);
       return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
-
-    function getLocalDateISO(dateObj = new Date()) {
-      const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    }
+    const getLocalDateISO = (dateObj = new Date()) => UIFormatters.getLocalDateISO(dateObj);
 
     async function computeContentSha256(arrayBuffer) {
       if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
@@ -1803,7 +1781,27 @@
         const intr = (audioObj.status !== 'completed' && audioObj.lastInterruption && Number(audioObj.lastInterruption.stoppedAtSec) > 0)
           ? audioObj.lastInterruption
           : null;
-        if (intr) {
+        const gapInfo = (audioObj.status !== 'completed' && typeof StudyEngine.getFirstGapInfo === 'function')
+          ? StudyEngine.getFirstGapInfo(audioObj)
+          : null;
+        if (gapInfo) {
+          const gStart = formatSecondsMMSS(gapInfo.startSec);
+          const gEnd = formatSecondsMMSS(gapInfo.endSec);
+          noticeEl.textContent = 'Lacuna em ' + gStart + ' → ' + gEnd + ' · Toque para ir até lá';
+          noticeEl.title = 'Toque para ir diretamente para o trecho faltante da aula';
+          noticeEl.style.display = 'block';
+          noticeEl.onclick = function () {
+            const target = Math.max(0, Number((gapInfo.startSec - 1.5).toFixed(3)));
+            if (isNativeAudioActive()) {
+              getNativeAudioPlugin().seekTo({ positionSec: target }).catch(() => {});
+            } else if (audioEl) {
+              audioEl.currentTime = target;
+            }
+            appState.playbackState.currentTime = target;
+            lastAudioTickTime = target;
+            renderPlayerUI();
+          };
+        } else if (intr) {
           const stopStr = formatSecondsMMSS(intr.stoppedAtSec);
           const contStr = formatSecondsMMSS(intr.continuousUntilSec || 0);
           noticeEl.textContent = 'Interrompido em ' + stopStr + ' · Ouvido sem interrupção até ' + contStr;

@@ -128,6 +128,7 @@
           if (copy.eventId) prev.eventId = copy.eventId;
           if (copy.emittedAtMs) prev.emittedAtMs = copy.emittedAtMs;
           prev.coalescedTicks = (Number(prev.coalescedTicks) || 1) + (Number(copy.coalescedTicks) || 1);
+          prev.wallClockDeltaSec = (Number(prev.wallClockDeltaSec) || 1.05) + incWall;
           prev._mergedCount = (prev._mergedCount || 1) + 1;
           coalescedCount++;
           continue;

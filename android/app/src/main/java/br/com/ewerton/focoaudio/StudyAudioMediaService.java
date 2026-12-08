@@ -139,6 +139,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                         && Math.abs(incStart - lastEnd) <= TICK_COALESCE_TOLERANCE_SEC) {
                     last.put("endSec", incEnd);
                     last.put("coalescedTicks", last.optInt("coalescedTicks", 1) + incoming.optInt("coalescedTicks", 1));
+                    last.put("wallClockDeltaSec", last.optDouble("wallClockDeltaSec", 1.05) + incWall);
                     last.put("seqId", incoming.optLong("seqId"));
                     last.put("eventId", incoming.optString("eventId"));
                     last.put("emittedAtMs", incoming.optLong("emittedAtMs"));
@@ -722,6 +723,16 @@ public class StudyAudioMediaService extends MediaSessionService {
                     progressHandler.removeCallbacks(progressTickRunnable);
                     progressHandler.post(progressTickRunnable);
                 } else {
+                    // Flush obrigatório da fração final reproduzida antes de pausar/notificação/foco de áudio
+                    if (audioId != null && audioId.equals(currentActiveAudioId) && posSec > lastRecordedPositionSec && pendingRestoreAudioId == null) {
+                        long nowWallMs = SystemClock.elapsedRealtime();
+                        double flushWall = (lastTickWallClockMs > 0L)
+                                ? Math.max(0.05, Math.min(3600.0, (nowWallMs - lastTickWallClockMs) / 1000.0))
+                                : 1.05;
+                        float rate = player.getPlaybackParameters().speed;
+                        emitTick(audioId, lastRecordedPositionSec, posSec, rate, flushWall);
+                        lastRecordedPositionSec = posSec;
+                    }
                     lastTickWallClockMs = 0L;
                     progressHandler.removeCallbacks(progressTickRunnable);
                 }

@@ -961,12 +961,20 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                             && incEnd >= lastEnd
                             && (incEnd - incStart) <= maxSingleStep
                             && Math.abs(incStart - lastEnd) <= TICK_COALESCE_TOLERANCE_SEC) {
+                        double accWall = last.optDouble("wallClockDeltaSec", 1.05) + incWall;
+                        int accTicks = last.optInt("coalescedTicks", 1) + data.optInt("coalescedTicks", 1);
                         last.put("endSec", incEnd);
-                        last.put("coalescedTicks", last.optInt("coalescedTicks", 1) + data.optInt("coalescedTicks", 1));
+                        last.put("coalescedTicks", accTicks);
+                        last.put("wallClockDeltaSec", accWall);
                         last.put("seqId", nextSeq);
                         last.put("eventId", eventId);
                         last.put("emittedAtMs", data.optLong("emittedAtMs"));
                         coalesced = true;
+                        // Propaga o bloco acumulado completo para notifyListeners, evitando perda de segundos no ACK
+                        data.put("startSec", last.optDouble("startSec", incStart));
+                        data.put("endSec", incEnd);
+                        data.put("coalescedTicks", accTicks);
+                        data.put("wallClockDeltaSec", accWall);
                     }
                 }
             }

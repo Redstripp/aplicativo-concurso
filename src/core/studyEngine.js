@@ -638,6 +638,29 @@
     return results;
   }
 
+  /**
+   * Localiza exatamente onde está a primeira lacuna real (início, meio ou fim)
+   * de um áudio ainda não concluído, permitindo ao usuário ir direto ao trecho faltante.
+   */
+  function getFirstGapInfo(audio) {
+    if (!audio || audio.status === 'completed') return null;
+    const dur = Number(audio.duration) || 0;
+    const merged = mergeIntervals(audio.listenedIntervals || []);
+    if (merged.length === 0) return null;
+    const startTol = COMPLETION_POLICY.MAX_START_OFFSET_TOLERANCE_SECONDS;
+    if (merged[0][0] > startTol) {
+      return { startSec: 0, endSec: Number(merged[0][0].toFixed(3)), type: 'start' };
+    }
+    if (merged.length > 1) {
+      return { startSec: Number(merged[0][1].toFixed(3)), endSec: Number(merged[1][0].toFixed(3)), type: 'internal' };
+    }
+    const endTol = COMPLETION_POLICY.MAX_TECHNICAL_TOLERANCE_SECONDS;
+    if (dur > 0 && merged[0][1] < dur - endTol && (Number(audio.currentTime) || 0) >= dur - 1.0) {
+      return { startSec: Number(merged[0][1].toFixed(3)), endSec: Number(dur.toFixed(3)), type: 'end' };
+    }
+    return null;
+  }
+
   return {
     COMPLETION_POLICY,
     DAYS_OF_WEEK,
@@ -657,6 +680,7 @@
     recordAudioInterruption,
     resolveAudioResumePosition,
     clearAudioInterruption,
-    getInterruptedOrGappedAudios
+    getInterruptedOrGappedAudios,
+    getFirstGapInfo
   };
 });
