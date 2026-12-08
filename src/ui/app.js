@@ -3178,27 +3178,34 @@
       bindUIEvents();
 
       // Sincronização em tempo real e pós-segundo plano usando AudioPlayerController.createPlaybackSessionController
+      let nativeBackgroundSyncInFlight = null;
       async function runNativeBackgroundSync() {
         if (!isNativeAudioActive()) return;
-        const plugin = getNativeAudioPlugin();
-        const ctrl = ensureSessionController();
-        try {
-          const syncOut = await ctrl.syncWithTransactionalAck({
-            fetchPendingEventsFn: async () => {
-              const res = await plugin.fetchPendingBackgroundTelemetry();
-              return res && res.eventsJson ? JSON.parse(res.eventsJson) : [];
-            },
-            fetchSnapshotFn: async () => (typeof plugin.getPlaybackSnapshot === "function" ? plugin.getPlaybackSnapshot() : null),
-            persistStateFn: async () => persistAppState(),
-            acknowledgeNativeEventsFn: async (upToSeqId) => plugin.acknowledgeBackgroundTelemetry({ upToSeqId })
-          });
-          if (syncOut && (syncOut.processedCount > 0 || syncOut.snapshotApplied)) {
-            syncNativeTimersToUI();
-            renderAll();
+        if (nativeBackgroundSyncInFlight) return nativeBackgroundSyncInFlight;
+        nativeBackgroundSyncInFlight = (async () => {
+          const plugin = getNativeAudioPlugin();
+          const ctrl = ensureSessionController();
+          try {
+            const syncOut = await ctrl.syncWithTransactionalAck({
+              fetchPendingEventsFn: async () => {
+                const res = await plugin.fetchPendingBackgroundTelemetry();
+                return res && res.eventsJson ? JSON.parse(res.eventsJson) : [];
+              },
+              fetchSnapshotFn: async () => (typeof plugin.getPlaybackSnapshot === "function" ? plugin.getPlaybackSnapshot() : null),
+              persistStateFn: async () => persistAppState(),
+              acknowledgeNativeEventsFn: async (upToSeqId) => plugin.acknowledgeBackgroundTelemetry({ upToSeqId })
+            });
+            if (syncOut && (syncOut.processedCount > 0 || syncOut.snapshotApplied)) {
+              syncNativeTimersToUI();
+              renderAll();
+            }
+          } catch (err) {
+            showToast('Falha ao sincronizar eventos em segundo plano: ' + err.message, 'error');
+          } finally {
+            nativeBackgroundSyncInFlight = null;
           }
-        } catch (err) {
-          showToast('Falha ao sincronizar eventos em segundo plano: ' + err.message, 'error');
-        }
+        })();
+        return nativeBackgroundSyncInFlight;
       }
 
       if (isNativeAudioActive()) {

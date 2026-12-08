@@ -56,7 +56,11 @@ public class StudyAudioMediaService extends MediaSessionService {
     private static final java.util.regex.Pattern SAFE_AUDIO_REL_PATH_PATTERN =
             java.util.regex.Pattern.compile("^audios/[A-Za-z0-9._-]{1,160}\\.(mp3|m4a|aac|wav|ogg|flac|webm|opus)$", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final String TAG = "StudyAudioMediaService";
+    public static final Object TELEMETRY_LOCK = new Object();
     private static final String TELEMETRY_PREFS = "StudyAudioNativeTelemetryPrefs";
+    private static final String NATIVE_INTERVALS_PREFS = "StudyAudioNativeIntervalsPrefs";
+    private static final String KEY_NATIVE_INTERVALS_JSON = "native_intervals_map_json";
+    private static final double NATIVE_MERGE_EPSILON_SEC = 0.25;
     private static final String KEY_PENDING_EVENTS = "pending_events_json";
     private static final String KEY_NEXT_SEQ_ID = "next_seq_id";
     private static final int MAX_PENDING_TELEMETRY_EVENTS = 500;
@@ -79,6 +83,10 @@ public class StudyAudioMediaService extends MediaSessionService {
     private MediaSession mediaSession;
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private double lastRecordedPositionSec = 0.0;
+    private double currentTrackDurationSec = 0.0;
+    private String lastAutoEndedAudioId = null;
+    private double lastAutoEndedPosSec = 0.0;
+    private double lastAutoEndedDurSec = 0.0;
     private String currentActiveAudioId = null;
     private String pendingRestoreAudioId = null;
     private long pendingRestorePosMs = -1L;
@@ -172,7 +180,114 @@ public class StudyAudioMediaService extends MediaSessionService {
         return bounded;
     }
 
-    private synchronized void persistOfflineTelemetryEvent(JSONObject data, boolean forceSyncCommit) {
+    private static JSONArray mergeIntervalsNative(JSONArray existing, double startSec, double endSec) throws JSONException {
+        List<double[]> list = new ArrayList<>();
+        if (existing != null) {
+            for (int i = 0; i < existing.length(); i++) {
+                JSONArray pair = existing.optJSONArray(i);
+                if (pair != null && pair.length() == 2) {
+                    double s = pair.optDouble(0, -1.0);
+                    double e = pair.optDouble(1, -1.0);
+                    if (s >= 0.0 && e > s) {
+                        list.add(new double[]{s, e});
+                    }
+                }
+            }
+        }
+        if (startSec >= 0.0 && endSec > startSec) {
+            list.add(new double[]{Math.max(0.0, startSec), endSec});
+        }
+        if (list.isEmpty()) return new JSONArray();
+        java.util.Collections.sort(list, (a, b) -> Double.compare(a[0], b[0]));
+        List<double[]> merged = new ArrayList<>();
+        merged.add(new double[]{list.get(0)[0], list.get(0)[1]});
+        for (int i = 1; i < list.size(); i++) {
+            double[] prev = merged.get(merged.size() - 1);
+            double[] curr = list.get(i);
+            if (curr[0] <= prev[1] + NATIVE_MERGE_EPSILON_SEC) {
+                prev[1] = Math.max(prev[1], curr[1]);
+            } else {
+                merged.add(new double[]{curr[0], curr[1]});
+            }
+        }
+        JSONArray out = new JSONArray();
+        for (double[] pair : merged) {
+            JSONArray p = new JSONArray();
+            p.put(Math.round(pair[0] * 1000.0) / 1000.0);
+            p.put(Math.round(pair[1] * 1000.0) / 1000.0);
+            out.put(p);
+        }
+        return out;
+    }
+
+    public static void recordNativeInterval(
+            Context ctx,
+            String audioId,
+            double startSec,
+            double endSec,
+            double exoDurationSec,
+            boolean naturalEnded,
+            boolean forceCommit
+    ) {
+        if (ctx == null || audioId == null || audioId.isEmpty()) return;
+        synchronized (TELEMETRY_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+                JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
+                JSONObject entry = root.optJSONObject(audioId);
+                if (entry == null) {
+                    entry = new JSONObject();
+                }
+                JSONArray existing = entry.optJSONArray("intervals");
+                JSONArray updated = mergeIntervalsNative(existing, startSec, endSec);
+                entry.put("intervals", updated);
+                if (endSec > 0.0) {
+                    entry.put("lastPositionSec", Math.round(endSec * 1000.0) / 1000.0);
+                }
+                if (exoDurationSec > 0.0) {
+                    entry.put("exoDurationSec", Math.round(exoDurationSec * 1000.0) / 1000.0);
+                }
+                if (naturalEnded) {
+                    entry.put("naturalEnded", true);
+                }
+                entry.put("updatedAtMs", System.currentTimeMillis());
+                root.put(audioId, entry);
+                SharedPreferences.Editor ed = prefs.edit().putString(KEY_NATIVE_INTERVALS_JSON, root.toString());
+                if (forceCommit) {
+                    ed.commit();
+                } else {
+                    ed.apply();
+                }
+            } catch (JSONException e) {
+                Log.e(TAG, "Erro ao gravar intervalo nativo: " + e.getMessage());
+            }
+        }
+    }
+
+    public static String getNativeIntervalsSnapshotJson(Context ctx) {
+        if (ctx == null) return "{}";
+        synchronized (TELEMETRY_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+            return prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}");
+        }
+    }
+
+    public static void clearNativeIntervalsForAudio(Context ctx, String audioId) {
+        if (ctx == null || audioId == null || audioId.isEmpty()) return;
+        synchronized (TELEMETRY_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+                JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
+                if (root.has(audioId)) {
+                    root.remove(audioId);
+                    prefs.edit().putString(KEY_NATIVE_INTERVALS_JSON, root.toString()).commit();
+                }
+            } catch (JSONException ignored) {}
+        }
+    }
+
+    private void persistOfflineTelemetryEvent(JSONObject data, boolean forceSyncCommit) {
+        synchronized (TELEMETRY_LOCK) {
         try {
             SharedPreferences prefs = getSharedPreferences(TELEMETRY_PREFS, Context.MODE_PRIVATE);
             long nextSeq = prefs.getLong(KEY_NEXT_SEQ_ID, 1L);
@@ -194,6 +309,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             }
         } catch (JSONException e) {
             Log.e(TAG, "Erro ao persistir telemetria diretamente no serviço: " + e.getMessage());
+        }
         }
     }
 
@@ -671,12 +787,26 @@ public class StudyAudioMediaService extends MediaSessionService {
                         progressHandler.postDelayed(this, 200);
                         return;
                     }
+                    long durMs = player.getDuration();
+                    if (durMs > 0L) {
+                        currentTrackDurationSec = durMs / 1000.0;
+                    }
                     long nowWallMs = SystemClock.elapsedRealtime();
                     double wallClockDeltaSec = (lastTickWallClockMs > 0L)
                             ? Math.max(0.05, Math.min(3600.0, (nowWallMs - lastTickWallClockMs) / 1000.0))
                             : 1.05;
                     if (audioId.equals(currentActiveAudioId) && nowSec > lastRecordedPositionSec) {
-                        emitTick(audioId, lastRecordedPositionSec, nowSec, rate, wallClockDeltaSec);
+                        // Qualquer seek dispara onPositionDiscontinuity(DISCONTINUITY_REASON_SEEK) na Main Thread;
+                        // o avanço aqui é reprodução contínua real e protege contra micro-jitter de AudioTrack/Bluetooth
+                        double audioDeltaSec = nowSec - lastRecordedPositionSec;
+                        double effectiveWallSec = wallClockDeltaSec;
+                        double safeRate = Math.max(0.5, rate);
+                        double neededWallSec = (audioDeltaSec / safeRate) + 0.05;
+                        if (neededWallSec > effectiveWallSec && (neededWallSec - effectiveWallSec) <= 2.5) {
+                            effectiveWallSec = neededWallSec;
+                        }
+                        recordNativeInterval(StudyAudioMediaService.this, audioId, lastRecordedPositionSec, nowSec, currentTrackDurationSec, false, false);
+                        emitTick(audioId, lastRecordedPositionSec, nowSec, rate, effectiveWallSec);
                     }
                     currentActiveAudioId = audioId;
                     lastRecordedPositionSec = nowSec;
@@ -730,6 +860,11 @@ public class StudyAudioMediaService extends MediaSessionService {
                                 ? Math.max(0.05, Math.min(3600.0, (nowWallMs - lastTickWallClockMs) / 1000.0))
                                 : 1.05;
                         float rate = player.getPlaybackParameters().speed;
+                        double neededWall = ((posSec - lastRecordedPositionSec) / Math.max(0.5, rate)) + 0.05;
+                        if (neededWall > flushWall && (neededWall - flushWall) <= 2.5) {
+                            flushWall = neededWall;
+                        }
+                        recordNativeInterval(StudyAudioMediaService.this, audioId, lastRecordedPositionSec, posSec, currentTrackDurationSec, false, true);
                         emitTick(audioId, lastRecordedPositionSec, posSec, rate, flushWall);
                         lastRecordedPositionSec = posSec;
                     }
@@ -764,7 +899,32 @@ public class StudyAudioMediaService extends MediaSessionService {
                 double restoredNextPosSec = 0.0;
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && currentActiveAudioId != null) {
                     clearSavedTrackPosition(currentActiveAudioId);
-                    emitNaturalEnded(currentActiveAudioId, lastRecordedPositionSec, lastRecordedPositionSec);
+                    double endedPosSec = lastRecordedPositionSec;
+                    double endedDurSec = currentTrackDurationSec > 0.0 ? currentTrackDurationSec : lastRecordedPositionSec;
+                    if (currentActiveAudioId.equals(lastAutoEndedAudioId) && lastAutoEndedPosSec > 0.0) {
+                        endedPosSec = Math.max(endedPosSec, lastAutoEndedPosSec);
+                        if (lastAutoEndedDurSec > 0.0) {
+                            endedDurSec = lastAutoEndedDurSec;
+                        }
+                    }
+                    lastAutoEndedAudioId = null;
+                    lastAutoEndedPosSec = 0.0;
+                    lastAutoEndedDurSec = 0.0;
+                    recordNativeInterval(StudyAudioMediaService.this, currentActiveAudioId, lastRecordedPositionSec, Math.max(endedPosSec, endedDurSec), endedDurSec, true, true);
+                    emitNaturalEnded(currentActiveAudioId, Math.max(endedPosSec, endedDurSec), endedDurSec);
+                    // Restaura posição salva da próxima faixa no Modo Intercalado também em transição automática
+                    if (nextAudioId != null && !nextAudioId.equals(currentActiveAudioId)) {
+                        double savedNext = getSavedTrackPositionSec(nextAudioId);
+                        if (savedNext > 0.5) {
+                            pendingRestoreAudioId = nextAudioId;
+                            pendingRestorePosMs = Math.max(0L, Math.round(savedNext * 1000.0));
+                            restoredNextPosSec = savedNext;
+                            progressHandler.post(() -> applyPendingTrackRestoreIfReady());
+                        } else {
+                            pendingRestoreAudioId = null;
+                            pendingRestorePosMs = -1L;
+                        }
+                    }
                     // Temporizador de sono "fim da faixa" nativo: pausa imediatamente ao concluir a faixa atual
                     if ("end_track".equals(sleepTimerMode)) {
                         player.pause();
@@ -772,7 +932,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                         sleepTimerExpiresAtMs = 0L;
                         persistTimersState(StudyAudioMediaService.this);
                         if (telemetryListener != null) {
-                            telemetryListener.onNativeTimerEvent("sleepTimerTriggered", currentActiveAudioId, lastRecordedPositionSec, "off", 0L);
+                            telemetryListener.onNativeTimerEvent("sleepTimerTriggered", currentActiveAudioId, Math.max(endedPosSec, endedDurSec), "off", 0L);
                         }
                     }
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && currentActiveAudioId != null) {
@@ -797,6 +957,8 @@ public class StudyAudioMediaService extends MediaSessionService {
                 }
 
                 currentActiveAudioId = nextAudioId;
+                long nextDurMs = player.getDuration();
+                currentTrackDurationSec = nextDurMs > 0L ? (nextDurMs / 1000.0) : 0.0;
                 lastRecordedPositionSec = restoredNextPosSec;
                 lastTickWallClockMs = 0L;
                 persistSessionCheckpoint(true);
@@ -808,12 +970,25 @@ public class StudyAudioMediaService extends MediaSessionService {
                     lastTickWallClockMs = 0L;
                 }
                 if (playbackState == Player.STATE_READY) {
+                    long readyDurMs = player.getDuration();
+                    if (readyDurMs > 0L) {
+                        currentTrackDurationSec = readyDurMs / 1000.0;
+                    }
                     applyPendingTrackRestoreIfReady();
                 }
                 if (playbackState == Player.STATE_ENDED && currentActiveAudioId != null) {
                     clearSavedTrackPosition(currentActiveAudioId);
-                    double durSec = player.getDuration() > 0 ? player.getDuration() / 1000.0 : lastRecordedPositionSec;
-                    double finalPosSec = player.getCurrentPosition() / 1000.0;
+                    double durSec = player.getDuration() > 0 ? player.getDuration() / 1000.0 : Math.max(currentTrackDurationSec, lastRecordedPositionSec);
+                    double finalPosSec = Math.max(player.getCurrentPosition() / 1000.0, durSec);
+                    if (finalPosSec > lastRecordedPositionSec) {
+                        float rate = player.getPlaybackParameters().speed;
+                        double flushWall = Math.max(1.05, ((finalPosSec - lastRecordedPositionSec) / Math.max(0.5, rate)) + 0.15);
+                        recordNativeInterval(StudyAudioMediaService.this, currentActiveAudioId, lastRecordedPositionSec, finalPosSec, durSec, true, true);
+                        emitTick(currentActiveAudioId, lastRecordedPositionSec, finalPosSec, rate, flushWall);
+                        lastRecordedPositionSec = finalPosSec;
+                    } else {
+                        recordNativeInterval(StudyAudioMediaService.this, currentActiveAudioId, 0.0, 0.0, durSec, true, true);
+                    }
                     emitNaturalEnded(currentActiveAudioId, finalPosSec, durSec);
                     if ("end_track".equals(sleepTimerMode)) {
                         sleepTimerMode = "off";
@@ -832,19 +1007,46 @@ public class StudyAudioMediaService extends MediaSessionService {
                     @NonNull Player.PositionInfo newPosition,
                     int reason
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    // Flush obrigatório do trecho final da faixa encerrada automaticamente antes da troca de MediaItem
+                    String oldAudioId = (oldPosition.mediaItem != null && oldPosition.mediaItem.mediaId != null && !oldPosition.mediaItem.mediaId.isEmpty())
+                            ? oldPosition.mediaItem.mediaId
+                            : currentActiveAudioId;
+                    double exactOldPosSec = Math.max(0.0, oldPosition.positionMs / 1000.0);
+                    double effectiveEndSec = Math.max(exactOldPosSec, currentTrackDurationSec);
+                    if (oldAudioId != null && !oldAudioId.isEmpty() && effectiveEndSec > lastRecordedPositionSec && pendingRestoreAudioId == null) {
+                        float rate = player.getPlaybackParameters().speed;
+                        double flushWall = Math.max(1.05, ((effectiveEndSec - lastRecordedPositionSec) / Math.max(0.5, rate)) + 0.15);
+                        recordNativeInterval(StudyAudioMediaService.this, oldAudioId, lastRecordedPositionSec, effectiveEndSec, Math.max(effectiveEndSec, currentTrackDurationSec), true, true);
+                        emitTick(oldAudioId, lastRecordedPositionSec, effectiveEndSec, rate, flushWall);
+                        lastRecordedPositionSec = effectiveEndSec;
+                    }
+                    lastAutoEndedAudioId = oldAudioId;
+                    lastAutoEndedPosSec = effectiveEndSec;
+                    lastAutoEndedDurSec = Math.max(effectiveEndSec, currentTrackDurationSec);
+                } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    double exactOldPosSec = Math.max(0.0, oldPosition.positionMs / 1000.0);
+                    String oldAudioId = (oldPosition.mediaItem != null && oldPosition.mediaItem.mediaId != null && !oldPosition.mediaItem.mediaId.isEmpty())
+                            ? oldPosition.mediaItem.mediaId
+                            : currentActiveAudioId;
+                    // Se estava tocando continuamente até o momento do seek, faz flush do trecho anterior ao salto
+                    if (player.isPlaying() && oldAudioId != null && oldAudioId.equals(currentActiveAudioId)
+                            && exactOldPosSec > lastRecordedPositionSec && pendingRestoreAudioId == null) {
+                        float rate = player.getPlaybackParameters().speed;
+                        double flushWall = Math.max(0.5, ((exactOldPosSec - lastRecordedPositionSec) / Math.max(0.5, rate)) + 0.1);
+                        recordNativeInterval(StudyAudioMediaService.this, oldAudioId, lastRecordedPositionSec, exactOldPosSec, currentTrackDurationSec, false, true);
+                        emitTick(oldAudioId, lastRecordedPositionSec, exactOldPosSec, rate, flushWall);
+                    }
                     if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
                         // ExoPlayer dispara onPositionDiscontinuity ANTES de onMediaItemTransition:
                         // salva exatamente oldPosition.positionMs da faixa anterior antes de zerar para a nova faixa!
-                        double exactOldPosSec = Math.max(0.0, oldPosition.positionMs / 1000.0);
-                        if (exactOldPosSec > 0.5) {
+                        if (exactOldPosSec >= 1.5) {
                             lastRecordedPositionSec = exactOldPosSec;
-                            String oldAudioId = (oldPosition.mediaItem != null && oldPosition.mediaItem.mediaId != null && !oldPosition.mediaItem.mediaId.isEmpty())
-                                    ? oldPosition.mediaItem.mediaId
-                                    : currentActiveAudioId;
                             if (oldAudioId != null && !oldAudioId.isEmpty()) {
                                 saveTrackPositionSec(oldAudioId, exactOldPosSec);
                             }
+                        } else {
+                            lastRecordedPositionSec = exactOldPosSec;
                         }
                     } else if (pendingRestoreAudioId == null) {
                         lastRecordedPositionSec = newPosition.positionMs / 1000.0;

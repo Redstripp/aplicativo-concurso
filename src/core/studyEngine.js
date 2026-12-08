@@ -538,7 +538,7 @@
     const rawPos = (opts && opts.stoppedAtSec !== undefined && opts.stoppedAtSec !== null)
       ? Number(opts.stoppedAtSec)
       : (Number(audio.currentTime) || 0);
-    if (isNaN(rawPos) || rawPos <= 0) return null;
+    if (isNaN(rawPos) || rawPos < 1.5) return null;
 
     const safePos = dur > 0 ? Math.max(0, Math.min(dur, rawPos)) : Math.max(0, rawPos);
     const continuousUntilSec = computeContinuousListenedUntil(audio.listenedIntervals || [], safePos);

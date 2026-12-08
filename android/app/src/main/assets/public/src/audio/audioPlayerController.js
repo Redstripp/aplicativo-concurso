@@ -242,20 +242,27 @@
       } else if (event.type === 'naturalEnded') {
         const audio = state.audios.find(a => a.id === event.audioId);
         if (audio) {
-          const finalPos = Number(event.finalPositionSec) || audio.duration;
+          const nativeDur = Number(event.durationSec) || 0;
+          const effectiveDuration = (nativeDur > 0 && audio.duration > 0 && Math.abs(audio.duration - nativeDur) <= 3.0)
+            ? Math.min(audio.duration, nativeDur)
+            : audio.duration;
+          const finalPos = Math.max(Number(event.finalPositionSec) || 0, nativeDur || 0) || effectiveDuration;
           if (audio.currentTime > 0 && finalPos >= audio.currentTime) {
-            const prevUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], audio.duration);
+            const tailDelta = finalPos - audio.currentTime;
+            const rate = Number(state.playbackState.playbackRate) || 1.0;
+            const tailWallStep = tailDelta <= 5.0 ? Math.max(1.5, (tailDelta / Math.max(0.5, rate)) + 0.25) : 1.05;
+            const prevUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], effectiveDuration);
             audio.listenedIntervals = StudyEngine.recordPlaybackTick(
-              audio.listenedIntervals || [], audio.currentTime, finalPos, state.playbackState.playbackRate || 1.0
+              audio.listenedIntervals || [], audio.currentTime, finalPos, rate, tailWallStep
             );
-            const newUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals, audio.duration);
+            const newUnique = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals, effectiveDuration);
             if (newUnique > prevUnique) {
               recordDailyStudyDelta(state, audio.subjectId, audio.id, newUnique - prevUnique, event.emittedAtMs || Date.now());
             }
           }
 
           const evalRes = StudyEngine.evaluateAudioCompletion({
-            duration: audio.duration, currentTime: finalPos, listenedIntervals: audio.listenedIntervals || [], reachedNaturalEnd: true
+            duration: effectiveDuration, currentTime: finalPos, listenedIntervals: audio.listenedIntervals || [], reachedNaturalEnd: true
           });
 
           if (evalRes.isCompleted) {
@@ -295,7 +302,7 @@
         let recordedInterruption = null;
         if (prevAudio && prevAudio.status !== 'completed') {
           const stoppedAt = Number(event.stoppedPositionSec) || prevAudio.currentTime || 0;
-          if (typeof StudyEngine.recordAudioInterruption === 'function') {
+          if (stoppedAt >= 1.5 && typeof StudyEngine.recordAudioInterruption === 'function') {
             recordedInterruption = StudyEngine.recordAudioInterruption(prevAudio, {
               stoppedAtSec: stoppedAt,
               reason: 'manual_skip_native',
@@ -447,6 +454,53 @@
           sleepTimer: snapshot.sleepTimer || prevTimers.sleepTimer || { mode: 'off', expiresAtMs: 0 },
           pomodoro: snapshot.pomodoro || prevTimers.pomodoro || { active: false, phase: 'focus', focusMin: 25, breakMin: 5, phaseEndsAtMs: 0 }
         };
+      }
+      if (snapshot.nativeIntervalsByAudioJson || snapshot.nativeIntervalsByAudio) {
+        let nativeMap = snapshot.nativeIntervalsByAudio || null;
+        if (!nativeMap && typeof snapshot.nativeIntervalsByAudioJson === 'string') {
+          try {
+            nativeMap = JSON.parse(snapshot.nativeIntervalsByAudioJson);
+          } catch (e) {
+            nativeMap = null;
+          }
+        }
+        if (nativeMap && typeof nativeMap === 'object') {
+          Object.keys(nativeMap).forEach((audId) => {
+            const entry = nativeMap[audId];
+            if (!entry || !Array.isArray(entry.intervals) || entry.intervals.length === 0) return;
+            const targetAudio = state.audios.find(a => a.id === audId);
+            if (!targetAudio) return;
+            const exoDur = Number(entry.exoDurationSec) || 0;
+            const effDur = (exoDur > 0 && targetAudio.duration > 0 && Math.abs(targetAudio.duration - exoDur) <= 3.0)
+              ? Math.min(targetAudio.duration, exoDur)
+              : targetAudio.duration;
+            const prevUnique = StudyEngine.calculateUniqueListenedSeconds(targetAudio.listenedIntervals || [], effDur);
+            const combined = (Array.isArray(targetAudio.listenedIntervals) ? targetAudio.listenedIntervals : []).concat(entry.intervals);
+            targetAudio.listenedIntervals = StudyEngine.mergeIntervals(combined);
+            const newUnique = StudyEngine.calculateUniqueListenedSeconds(targetAudio.listenedIntervals, effDur);
+            if (newUnique > prevUnique) {
+              recordDailyStudyDelta(state, targetAudio.subjectId, targetAudio.id, newUnique - prevUnique, entry.updatedAtMs || Date.now());
+            }
+            if (targetAudio.status !== 'completed') {
+              const evalCheck = StudyEngine.evaluateAudioCompletion({
+                duration: effDur,
+                currentTime: Math.max(Number(targetAudio.currentTime) || 0, Number(entry.lastPositionSec) || 0),
+                listenedIntervals: targetAudio.listenedIntervals,
+                reachedNaturalEnd: Boolean(entry.naturalEnded)
+              });
+              if (evalCheck.isCompleted) {
+                targetAudio.status = 'completed';
+                targetAudio.completedAt = new Date().toISOString();
+                targetAudio.currentTime = 0;
+                if (typeof StudyEngine.clearAudioInterruption === 'function') {
+                  StudyEngine.clearAudioInterruption(targetAudio);
+                }
+              } else {
+                targetAudio.status = evalCheck.status;
+              }
+            }
+          });
+        }
       }
       state.playbackState.updatedAt = new Date().toISOString();
       notifyChange();

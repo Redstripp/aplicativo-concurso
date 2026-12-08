@@ -780,6 +780,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 ret.put("loopAB", loopObj);
                 ret.put("sleepTimer", sleepObj);
                 ret.put("pomodoro", pomoObj);
+                ret.put("nativeIntervalsByAudioJson", StudyAudioMediaService.getNativeIntervalsSnapshotJson(getContext()));
                 call.resolve(ret);
                 return;
             }
@@ -806,6 +807,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 ret.put("loopAB", loopObj);
                 ret.put("sleepTimer", sleepObj);
                 ret.put("pomodoro", pomoObj);
+                ret.put("nativeIntervalsByAudioJson", StudyAudioMediaService.getNativeIntervalsSnapshotJson(getContext()));
                 call.resolve(ret);
             });
         });
@@ -875,8 +877,11 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void fetchPendingBackgroundTelemetry(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String rawEvents = prefs.getString(KEY_PENDING_EVENTS, "[]");
+        String rawEvents;
+        synchronized (StudyAudioMediaService.TELEMETRY_LOCK) {
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            rawEvents = prefs.getString(KEY_PENDING_EVENTS, "[]");
+        }
         JSObject ret = new JSObject();
         ret.put("eventsJson", rawEvents);
         call.resolve(ret);
@@ -885,30 +890,32 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void acknowledgeBackgroundTelemetry(PluginCall call) {
         long upToSeqId = call.getLong("upToSeqId", -1L);
-        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String rawEvents = prefs.getString(KEY_PENDING_EVENTS, "[]");
         int remainingCount = 0;
 
-        try {
-            JSONArray currentArr = new JSONArray(rawEvents);
-            JSONArray remainingArr = new JSONArray();
-            for (int i = 0; i < currentArr.length(); i++) {
-                JSONObject ev = currentArr.getJSONObject(i);
-                long seq = ev.optLong("seqId", 0L);
-                if (seq > upToSeqId) {
-                    remainingArr.put(ev);
+        synchronized (StudyAudioMediaService.TELEMETRY_LOCK) {
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String rawEvents = prefs.getString(KEY_PENDING_EVENTS, "[]");
+            try {
+                JSONArray currentArr = new JSONArray(rawEvents);
+                JSONArray remainingArr = new JSONArray();
+                for (int i = 0; i < currentArr.length(); i++) {
+                    JSONObject ev = currentArr.getJSONObject(i);
+                    long seq = ev.optLong("seqId", 0L);
+                    if (seq > upToSeqId) {
+                        remainingArr.put(ev);
+                    }
                 }
-            }
-            remainingCount = remainingArr.length();
-            boolean committed = prefs.edit().putString(KEY_PENDING_EVENTS, remainingArr.toString()).commit();
-            if (!committed) {
-                call.reject("Falha ao persistir ACK de telemetria em SharedPreferences.");
+                remainingCount = remainingArr.length();
+                boolean committed = prefs.edit().putString(KEY_PENDING_EVENTS, remainingArr.toString()).commit();
+                if (!committed) {
+                    call.reject("Falha ao persistir ACK de telemetria em SharedPreferences.");
+                    return;
+                }
+            } catch (JSONException e) {
+                Log.e(TAG, "Erro ao processar fila de ACK de telemetria: " + e.getMessage());
+                call.reject("Fila de telemetria corrompida durante ACK: " + e.getMessage());
                 return;
             }
-        } catch (JSONException e) {
-            Log.e(TAG, "Erro ao processar fila de ACK de telemetria: " + e.getMessage());
-            call.reject("Fila de telemetria corrompida durante ACK: " + e.getMessage());
-            return;
         }
 
         JSObject ret = new JSObject();
@@ -929,7 +936,8 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 || "pomodoroPhaseChanged".equals(type);
     }
 
-    private synchronized JSObject stampAndPersistEvent(JSObject data) {
+    private JSObject stampAndPersistEvent(JSObject data) {
+        synchronized (StudyAudioMediaService.TELEMETRY_LOCK) {
         try {
             SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             long nextSeq = prefs.getLong(KEY_NEXT_SEQ_ID, 1L);
@@ -1017,6 +1025,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             Log.e(TAG, "Erro ao persistir evento nativo de telemetria: " + e.getMessage());
         }
         return data;
+        }
     }
 
     @Override
