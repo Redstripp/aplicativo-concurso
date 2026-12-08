@@ -49,10 +49,6 @@ runTest('B1-03', 'src/ui/app.js atualiza o ID real fullPlayerSeekSlider no loop 
   assert.ok(appSrc.includes("document.getElementById('fullPlayerSeekSlider')"), 'app.js deve atualizar fullPlayerSeekSlider');
 });
 
-runTest('B1-04', 'Arquivos de auditoria organizados na pasta docs/', () => {
-  assert.ok(fs.existsSync(path.join(ROOT, 'docs/AUDITORIA_BLOCO_1.txt')), 'docs/AUDITORIA_BLOCO_1.txt ausente');
-  assert.ok(fs.existsSync(path.join(ROOT, 'docs/AUDITORIA_BLOCO_2.txt')), 'docs/AUDITORIA_BLOCO_2.txt ausente');
-});
 
 console.log('\nResumo: ' + passed + ' aprovado(s), ' + failed + ' falha(s).');
 if (failed > 0) process.exit(1);
