@@ -272,6 +272,22 @@ public class StudyAudioMediaService extends MediaSessionService {
         }
     }
 
+    public static String getNativeIntervalsForAudioJson(Context ctx, String audioId) {
+        if (ctx == null || audioId == null || audioId.isEmpty()) return "[]";
+        synchronized (TELEMETRY_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+                JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
+                JSONObject entry = root.optJSONObject(audioId);
+                if (entry != null) {
+                    JSONArray ivs = entry.optJSONArray("intervals");
+                    if (ivs != null) return ivs.toString();
+                }
+            } catch (JSONException ignored) {}
+            return "[]";
+        }
+    }
+
     public static void clearNativeIntervalsForAudio(Context ctx, String audioId) {
         if (ctx == null || audioId == null || audioId.isEmpty()) return;
         synchronized (TELEMETRY_LOCK) {
@@ -341,6 +357,7 @@ public class StudyAudioMediaService extends MediaSessionService {
             obj.put("audioId", audioId);
             obj.put("finalPositionSec", finalPosSec);
             obj.put("durationSec", durSec);
+            obj.put("nativeIntervalsJson", getNativeIntervalsForAudioJson(StudyAudioMediaService.this, audioId));
             persistOfflineTelemetryEvent(obj, !"tick".equals(obj.optString("type", "")));
         } catch (JSONException ignored) {}
     }
@@ -847,8 +864,22 @@ public class StudyAudioMediaService extends MediaSessionService {
                 double posSec = player.getCurrentPosition() / 1000.0;
 
                 if (isPlaying) {
-                    currentActiveAudioId = audioId;
-                    lastRecordedPositionSec = posSec;
+                    boolean sameTrack = (audioId != null && audioId.equals(currentActiveAudioId));
+                    if (sameTrack) {
+                        // Se não houve seek, preserva lastRecordedPositionSec quando posSec avançou <= 2.5s
+                        // (latência de início/retomada de Bluetooth, AudioTrack ou buffering), fechando sem lacuna
+                        if (posSec < lastRecordedPositionSec || (posSec - lastRecordedPositionSec) > 2.5) {
+                            lastRecordedPositionSec = posSec;
+                        }
+                    } else {
+                        currentActiveAudioId = audioId;
+                        // Nova faixa iniciando do começo com latência de decoder/Bluetooth (<= 2.5s): ancora em 0.0
+                        if (pendingRestoreAudioId == null && posSec > 0.0 && posSec <= 2.5) {
+                            lastRecordedPositionSec = 0.0;
+                        } else {
+                            lastRecordedPositionSec = posSec;
+                        }
+                    }
                     lastTickWallClockMs = SystemClock.elapsedRealtime();
                     progressHandler.removeCallbacks(progressTickRunnable);
                     progressHandler.post(progressTickRunnable);

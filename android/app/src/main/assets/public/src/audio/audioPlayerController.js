@@ -247,6 +247,26 @@
             ? Math.min(audio.duration, nativeDur)
             : audio.duration;
           const finalPos = Math.max(Number(event.finalPositionSec) || 0, nativeDur || 0) || effectiveDuration;
+          // Mescla os intervalos consolidados diretamente do ExoPlayer antes de avaliar a conclusão
+          if (event.nativeIntervalsJson || Array.isArray(event.nativeIntervals)) {
+            let nativeIvs = Array.isArray(event.nativeIntervals) ? event.nativeIntervals : null;
+            if (!nativeIvs && typeof event.nativeIntervalsJson === 'string') {
+              try {
+                const parsed = JSON.parse(event.nativeIntervalsJson);
+                if (Array.isArray(parsed)) nativeIvs = parsed;
+              } catch (e) {
+                nativeIvs = null;
+              }
+            }
+            if (Array.isArray(nativeIvs) && nativeIvs.length > 0) {
+              const prevU = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals || [], effectiveDuration);
+              audio.listenedIntervals = StudyEngine.mergeIntervals((audio.listenedIntervals || []).concat(nativeIvs));
+              const newU = StudyEngine.calculateUniqueListenedSeconds(audio.listenedIntervals, effectiveDuration);
+              if (newU > prevU) {
+                recordDailyStudyDelta(state, audio.subjectId, audio.id, newU - prevU, event.emittedAtMs || Date.now());
+              }
+            }
+          }
           if (audio.currentTime > 0 && finalPos >= audio.currentTime) {
             const tailDelta = finalPos - audio.currentTime;
             const rate = Number(state.playbackState.playbackRate) || 1.0;

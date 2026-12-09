@@ -1048,6 +1048,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         data.put("audioId", audioId);
         data.put("finalPositionSec", finalPositionSec);
         data.put("durationSec", durationSec);
+        data.put("nativeIntervalsJson", StudyAudioMediaService.getNativeIntervalsForAudioJson(getContext(), audioId));
         stampAndPersistEvent(data);
         notifyListeners("nativeAudioEvent", data);
     }
