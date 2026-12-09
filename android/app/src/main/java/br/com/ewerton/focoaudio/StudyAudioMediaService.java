@@ -819,8 +819,8 @@ public class StudyAudioMediaService extends MediaSessionService {
                         double effectiveWallSec = wallClockDeltaSec;
                         double safeRate = Math.max(0.5, rate);
                         double neededWallSec = (audioDeltaSec / safeRate) + 0.05;
-                        if (neededWallSec > effectiveWallSec && (neededWallSec - effectiveWallSec) <= 2.5) {
-                            effectiveWallSec = neededWallSec;
+                        if (neededWallSec > effectiveWallSec) {
+                            effectiveWallSec = Math.min(3600.0, neededWallSec);
                         }
                         recordNativeInterval(StudyAudioMediaService.this, audioId, lastRecordedPositionSec, nowSec, currentTrackDurationSec, false, false);
                         emitTick(audioId, lastRecordedPositionSec, nowSec, rate, effectiveWallSec);
@@ -892,8 +892,8 @@ public class StudyAudioMediaService extends MediaSessionService {
                                 : 1.05;
                         float rate = player.getPlaybackParameters().speed;
                         double neededWall = ((posSec - lastRecordedPositionSec) / Math.max(0.5, rate)) + 0.05;
-                        if (neededWall > flushWall && (neededWall - flushWall) <= 2.5) {
-                            flushWall = neededWall;
+                        if (neededWall > flushWall) {
+                            flushWall = Math.min(3600.0, neededWall);
                         }
                         recordNativeInterval(StudyAudioMediaService.this, audioId, lastRecordedPositionSec, posSec, currentTrackDurationSec, false, true);
                         emitTick(audioId, lastRecordedPositionSec, posSec, rate, flushWall);
@@ -987,11 +987,19 @@ public class StudyAudioMediaService extends MediaSessionService {
                     clearLoopAB();
                 }
 
+                if (pendingRestoreAudioId != null && !pendingRestoreAudioId.equals(nextAudioId)) {
+                    pendingRestoreAudioId = null;
+                    pendingRestorePosMs = -1L;
+                }
                 currentActiveAudioId = nextAudioId;
                 long nextDurMs = player.getDuration();
                 currentTrackDurationSec = nextDurMs > 0L ? (nextDurMs / 1000.0) : 0.0;
                 lastRecordedPositionSec = restoredNextPosSec;
-                lastTickWallClockMs = 0L;
+                lastTickWallClockMs = SystemClock.elapsedRealtime();
+                if (player.isPlaying()) {
+                    progressHandler.removeCallbacks(progressTickRunnable);
+                    progressHandler.postDelayed(progressTickRunnable, PROGRESS_TICK_INTERVAL_MS);
+                }
                 persistSessionCheckpoint(true);
             }
 
