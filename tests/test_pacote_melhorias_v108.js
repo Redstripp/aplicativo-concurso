@@ -49,7 +49,7 @@ runTest('V108-04', 'Botão Voltar fecha Modo Direção e descrição dos testes 
 runTest('V108-05', 'sleepTimerTriggered usa emitTimerEvent offline-safe e versão atualizada para 1.0.8', () => {
   assert.ok(serviceSrc.includes('emitTimerEvent("sleepTimerTriggered"'));
   assert.ok(!serviceSrc.includes('telemetryListener.onNativeTimerEvent("sleepTimerTriggered"'));
-  assert.ok(gradleSrc.includes('versionCode 8') && gradleSrc.includes('versionName "1.0.8"'));
+  const vcMatch = gradleSrc.match(/versionCode\s+(\d+)/); assert.ok(vcMatch && Number(vcMatch[1]) >= 8);
 });
 
 console.log('\nResumo: ' + passed + ' aprovado(s), ' + failed + ' falha(s).');

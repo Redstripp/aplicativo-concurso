@@ -57,8 +57,16 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -115,6 +123,21 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 Log.w(TAG, "MediaController ainda não disponível durante inicialização: " + e.getMessage());
             }
         }, MoreExecutors.directExecutor());
+    }
+
+    private void runOnUiThreadSafe(Runnable action) {
+        runOnUiThreadSafe(action, null);
+    }
+
+    private void runOnUiThreadSafe(Runnable action, PluginCall call) {
+        Activity act = getActivity();
+        if (act == null || act.isFinishing() || act.isDestroyed()) {
+            if (call != null) {
+                call.reject("Atividade indisponível no momento.");
+            }
+            return;
+        }
+        act.runOnUiThread(action);
     }
 
     private static int mapRepeatModeToMedia3(String mode) {
@@ -296,7 +319,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             return;
         }
 
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) {
                 call.reject("MEDIA_CONTROLLER_UNAVAILABLE: Serviço nativo Media3 indisponível.");
@@ -367,7 +390,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 );
                 int media3Repeat = mapRepeatModeToMedia3(repeatMode);
 
-                getActivity().runOnUiThread(() -> {
+                runOnUiThreadSafe(() -> {
                     controller.setRepeatMode(media3Repeat);
                     controller.setMediaItems(items, Math.max(0, startIndex), Math.max(0L, Math.round(startPositionSec * 1000)));
                     controller.setPlaybackParameters(new PlaybackParameters(playbackRate));
@@ -446,7 +469,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             return;
         }
 
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) {
                 call.reject("MEDIA_CONTROLLER_UNAVAILABLE: Não foi possível conectar ao serviço nativo Media3.");
@@ -529,7 +552,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             AtomicReference<String> playerErrorRef = new AtomicReference<>(null);
             AtomicReference<Player.Listener> listenerRef = new AtomicReference<>(null);
 
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 Player.Listener readyListener = new Player.Listener() {
                     @Override
                     public void onPlaybackStateChanged(int playbackState) {
@@ -563,7 +586,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
             }
             final boolean reachedReady = reachedReadyTemp;
 
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 Player.Listener l = listenerRef.getAndSet(null);
                 if (l != null) controller.removeListener(l);
 
@@ -621,7 +644,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 if (controller.getMediaItemCount() == 0 || controller.getCurrentMediaItem() == null) {
                     call.reject("NO_MEDIA_LOADED: Nenhuma faixa carregada no ExoPlayer.");
                     return;
@@ -640,7 +663,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 controller.pause();
                 call.resolve(new JSObject().put("ok", true));
             });
@@ -653,7 +676,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.resolve(new JSObject().put("ok", true)); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 controller.stop();
                 controller.clearMediaItems();
                 call.resolve(new JSObject().put("ok", true));
@@ -667,7 +690,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 controller.setPlaybackParameters(new PlaybackParameters(rate));
                 call.resolve(new JSObject().put("ok", true).put("rate", rate));
             });
@@ -681,7 +704,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 controller.setRepeatMode(media3Repeat);
                 call.resolve(new JSObject()
                         .put("ok", true)
@@ -832,7 +855,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 return;
             }
 
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 MediaItem currentItem = controller.getCurrentMediaItem();
                 long durationMs = controller.getDuration();
                 long positionMs = Math.max(0L, controller.getCurrentPosition());
@@ -866,7 +889,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 if (controller.getMediaItemCount() == 0 || controller.getCurrentMediaItem() == null) {
                     call.reject("NO_MEDIA_LOADED: Não é possível posicionar sem faixa carregada no ExoPlayer.");
                     return;
@@ -886,7 +909,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 long targetMs = Math.max(0L, controller.getCurrentPosition() + Math.round(deltaSec * 1000));
                 controller.seekTo(targetMs);
                 call.resolve(new JSObject().put("ok", true).put("positionSec", targetMs / 1000.0));
@@ -899,7 +922,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 if (controller.hasNextMediaItem()) {
                     controller.seekToNextMediaItem();
                 }
@@ -913,7 +936,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
         playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
-            getActivity().runOnUiThread(() -> {
+            runOnUiThreadSafe(() -> {
                 if (controller.hasPreviousMediaItem()) {
                     controller.seekToPreviousMediaItem();
                 }
@@ -1299,7 +1322,9 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 // 2. Monta backup_manifest.json compatível com AudioConcursosBackup_v2
                 JSONObject manifest = new JSONObject();
                 manifest.put("backupFormat", "AudioConcursosBackup_v2");
-                manifest.put("exportedAt", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).format(new java.util.Date()));
+                java.text.SimpleDateFormat isoUtc = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+                isoUtc.setTimeZone(TimeZone.getTimeZone("UTC"));
+                manifest.put("exportedAt", isoUtc.format(new java.util.Date()));
                 manifest.put("state", stateObj);
                 manifest.put("audioFilesManifest", audioManifestArr);
 
@@ -1387,6 +1412,328 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
                 Log.e(TAG, "Erro no backup streaming nativo: " + e.getMessage());
                 call.reject("Erro ao gerar backup em streaming: " + e.getMessage());
             }
+        });
+    }
+
+    private static void deleteRecursiveSafe(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    deleteRecursiveSafe(c);
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+
+    private static void copyFileStreaming(File src, File dst) throws Exception {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        byte[] buf = new byte[64 * 1024];
+        try (FileInputStream fis = new FileInputStream(src);
+             FileOutputStream fos = new FileOutputStream(dst)) {
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+        }
+    }
+
+    private static boolean isSafeZipEntryPath(String name) {
+        if (name == null || name.isEmpty()) return false;
+        if (name.startsWith("/") || name.startsWith("\\") || name.contains("..")) return false;
+        if (name.contains("\0")) return false;
+        return true;
+    }
+
+    /**
+     * Passo 1 da Restauração em Streaming Nativo (SEM limite de 512 MB / zero OOM na WebView):
+     * Seleciona o .ZIP via SAF, valida CRC-32, manifesto e correspondência 1-para-1,
+     * extraindo binários em streaming (buffer 64 KB) para pasta temporária de staging
+     * SEM tocar nos dados atuais do usuário.
+     */
+    @PluginMethod
+    public void pickAndValidateBackupZip(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/octet-stream",
+            "*/*"
+        });
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(call, intent, "handlePickBackupZipResult");
+    }
+
+    @ActivityCallback
+    private void handlePickBackupZipResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("ok", true);
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+
+        final Uri zipUri = result.getData().getData();
+        final Context appContext = getContext().getApplicationContext();
+
+        importExecutor.execute(() -> {
+            File stagingRoot = new File(appContext.getFilesDir(), "foco_audio_restore_staging");
+            deleteRecursiveSafe(stagingRoot);
+            if (!stagingRoot.mkdirs()) {
+                call.reject("Não foi possível preparar diretório temporário de restauração.");
+                return;
+            }
+
+            try {
+                String manifestJsonStr = null;
+                Set<String> seenEntries = new HashSet<>();
+                Map<String, Long> extractedSizes = new HashMap<>();
+                long totalExtractedBytes = 0L;
+                byte[] buf = new byte[64 * 1024];
+
+                try (InputStream rawIn = appContext.getContentResolver().openInputStream(zipUri)) {
+                    if (rawIn == null) {
+                        throw new Exception("Não foi possível abrir o arquivo selecionado.");
+                    }
+                    try (ZipInputStream zis = new ZipInputStream(rawIn)) {
+                        ZipEntry entry;
+                        while ((entry = zis.getNextEntry()) != null) {
+                            String entryName = entry.getName();
+                            if (entry.isDirectory()) {
+                                zis.closeEntry();
+                                continue;
+                            }
+                            if (!isSafeZipEntryPath(entryName)) {
+                                throw new Exception("Caminho inseguro detectado no ZIP: " + entryName);
+                            }
+                            if (!seenEntries.add(entryName)) {
+                                throw new Exception("Entrada duplicada detectada no ZIP: " + entryName);
+                            }
+
+                            if ("backup_manifest.json".equals(entryName)) {
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                int n;
+                                long mBytes = 0L;
+                                while ((n = zis.read(buf)) != -1) {
+                                    mBytes += n;
+                                    if (mBytes > 32L * 1024L * 1024L) {
+                                        throw new Exception("Manifesto do backup excede o limite de segurança (32 MB).");
+                                    }
+                                    baos.write(buf, 0, n);
+                                }
+                                manifestJsonStr = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                            } else if (entryName.startsWith("audios/")) {
+                                String relName = entryName.substring("audios/".length());
+                                if (relName.isEmpty() || relName.contains("/") || relName.contains("\\")) {
+                                    throw new Exception("Nome de arquivo de áudio inválido no ZIP: " + entryName);
+                                }
+                                File outFile = new File(stagingRoot, relName);
+                                String canonicalRoot = stagingRoot.getCanonicalPath();
+                                String canonicalOut = outFile.getCanonicalPath();
+                                if (!canonicalOut.startsWith(canonicalRoot + File.separator)) {
+                                    throw new Exception("Tentativa de path traversal bloqueada: " + entryName);
+                                }
+                                long fileBytes = 0L;
+                                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                    int n;
+                                    while ((n = zis.read(buf)) != -1) {
+                                        fos.write(buf, 0, n);
+                                        fileBytes += n;
+                                        totalExtractedBytes += n;
+                                    }
+                                    fos.flush();
+                                }
+                                if (fileBytes <= 0L) {
+                                    throw new Exception("Arquivo de áudio vazio no backup: " + entryName);
+                                }
+                                extractedSizes.put(entryName, fileBytes);
+                            } else {
+                                throw new Exception("Arquivo inesperado dentro do backup ZIP: " + entryName);
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+                }
+
+                if (manifestJsonStr == null || manifestJsonStr.trim().isEmpty()) {
+                    throw new Exception("O arquivo ZIP não contém backup_manifest.json válido.");
+                }
+
+                JSONObject manifest = new JSONObject(manifestJsonStr);
+                JSONObject stateObj = manifest.optJSONObject("state");
+                if (stateObj == null) {
+                    throw new Exception("Manifesto inválido: campo state ausente.");
+                }
+                JSONArray subjectsArr = stateObj.optJSONArray("subjects");
+                JSONArray audiosArr = stateObj.optJSONArray("audios");
+                JSONArray filesManifest = manifest.optJSONArray("audioFilesManifest");
+                if (subjectsArr == null || audiosArr == null || filesManifest == null) {
+                    throw new Exception("Manifesto incompleto: subjects, audios ou audioFilesManifest ausentes.");
+                }
+
+                // Correspondência estrita 1-para-1 entre manifesto e binários extraídos
+                Set<String> expectedZipPaths = new HashSet<>();
+                for (int i = 0; i < filesManifest.length(); i++) {
+                    JSONObject fm = filesManifest.getJSONObject(i);
+                    String zp = fm.optString("zipPath", "");
+                    long expectedSize = fm.optLong("sizeBytes", -1L);
+                    if (zp.isEmpty() || !extractedSizes.containsKey(zp)) {
+                        throw new Exception("Áudio listado no manifesto está ausente no ZIP: " + zp);
+                    }
+                    Long actualSize = extractedSizes.get(zp);
+                    if (expectedSize > 0 && actualSize != null && actualSize.longValue() != expectedSize) {
+                        throw new Exception("Tamanho divergente para " + zp + " (esperado " + expectedSize + ", encontrado " + actualSize + ").");
+                    }
+                    expectedZipPaths.add(zp);
+                }
+                for (String foundZipPath : extractedSizes.keySet()) {
+                    if (!expectedZipPaths.contains(foundZipPath)) {
+                        throw new Exception("Arquivo extra não listado no manifesto: " + foundZipPath);
+                    }
+                }
+
+                // Salva manifesto validado no staging para verificação no commit
+                File stagedManifest = new File(stagingRoot, "_staged_manifest.json");
+                try (FileOutputStream mfos = new FileOutputStream(stagedManifest)) {
+                    mfos.write(manifestJsonStr.getBytes(StandardCharsets.UTF_8));
+                    mfos.flush();
+                }
+
+                JSObject summary = new JSObject();
+                summary.put("subjectsCount", subjectsArr.length());
+                summary.put("audiosCount", audiosArr.length());
+                summary.put("binariesCount", extractedSizes.size());
+                summary.put("totalBytes", totalExtractedBytes);
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("cancelled", false);
+                ret.put("stagingId", String.valueOf(System.currentTimeMillis()));
+                ret.put("summary", summary);
+                ret.put("stateJson", stateObj.toString());
+                call.resolve(ret);
+            } catch (Exception e) {
+                deleteRecursiveSafe(stagingRoot);
+                Log.e(TAG, "Backup streaming rejeitado na validação: " + e.getMessage());
+                call.reject("Backup rejeitado (seus dados atuais foram preservados): " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Passo 2 da Restauração em Streaming Nativo:
+     * Substitui a pasta audios/ de forma atômica com backup temporário e rollback físico
+     * em caso de qualquer erro, limpando também StudyAudioNativeIntervalsPrefs.
+     */
+    @PluginMethod
+    public void commitStagedBackupRestore(PluginCall call) {
+        final Context appContext = getContext().getApplicationContext();
+        importExecutor.execute(() -> {
+            File filesDir = appContext.getFilesDir();
+            File stagingRoot = new File(filesDir, "foco_audio_restore_staging");
+            File backupOldDir = new File(filesDir, "foco_audio_restore_backup");
+            File targetAudiosDir = new File(filesDir, "audios");
+
+            if (!stagingRoot.exists() || !stagingRoot.isDirectory()) {
+                call.reject("Nenhuma restauração validada pronta para efetivar.");
+                return;
+            }
+
+            deleteRecursiveSafe(backupOldDir);
+            boolean movedOldToBackup = false;
+            try {
+                // 1. Move audios/ atual para backup temporário (instantâneo no mesmo filesystem)
+                if (targetAudiosDir.exists()) {
+                    if (!targetAudiosDir.renameTo(backupOldDir)) {
+                        if (!backupOldDir.mkdirs()) {
+                            throw new Exception("Falha ao criar pasta de segurança para rollback.");
+                        }
+                        File[] oldFiles = targetAudiosDir.listFiles();
+                        if (oldFiles != null) {
+                            for (File f : oldFiles) {
+                                if (f.isFile()) {
+                                    copyFileStreaming(f, new File(backupOldDir, f.getName()));
+                                }
+                            }
+                        }
+                        deleteRecursiveSafe(targetAudiosDir);
+                    }
+                    movedOldToBackup = true;
+                }
+
+                if (!targetAudiosDir.mkdirs() && !targetAudiosDir.exists()) {
+                    throw new Exception("Falha ao preparar pasta final de áudios.");
+                }
+
+                // 2. Move os áudios validados do staging para audios/
+                File[] stagedFiles = stagingRoot.listFiles();
+                int restoredCount = 0;
+                if (stagedFiles != null) {
+                    for (File sf : stagedFiles) {
+                        if (!sf.isFile() || "_staged_manifest.json".equals(sf.getName())) continue;
+                        File dest = new File(targetAudiosDir, sf.getName());
+                        if (!sf.renameTo(dest)) {
+                            copyFileStreaming(sf, dest);
+                        }
+                        restoredCount++;
+                    }
+                }
+
+                // 3. Limpa intervalos nativos antigos para nunca contaminar o backup restaurado
+                StudyAudioMediaService.clearAllNativeIntervals(appContext);
+
+                // 4. Limpa temporários pós-commit
+                deleteRecursiveSafe(stagingRoot);
+                deleteRecursiveSafe(backupOldDir);
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("restoredBinariesCount", restoredCount);
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "Erro ao efetivar restauração streaming (executando rollback): " + e.getMessage());
+                if (movedOldToBackup && backupOldDir.exists()) {
+                    deleteRecursiveSafe(targetAudiosDir);
+                    if (!backupOldDir.renameTo(targetAudiosDir)) {
+                        try {
+                            if (!targetAudiosDir.exists()) targetAudiosDir.mkdirs();
+                            File[] bFiles = backupOldDir.listFiles();
+                            if (bFiles != null) {
+                                for (File bf : bFiles) {
+                                    if (bf.isFile()) copyFileStreaming(bf, new File(targetAudiosDir, bf.getName()));
+                                }
+                            }
+                        } catch (Exception rollbackErr) {
+                            Log.e(TAG, "Falha no rollback físico: " + rollbackErr.getMessage());
+                        }
+                    }
+                }
+                deleteRecursiveSafe(stagingRoot);
+                call.reject("Falha ao efetivar restauração (seus dados anteriores foram preservados): " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelStagedBackupRestore(PluginCall call) {
+        final Context appContext = getContext().getApplicationContext();
+        importExecutor.execute(() -> {
+            deleteRecursiveSafe(new File(appContext.getFilesDir(), "foco_audio_restore_staging"));
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
         });
     }
     

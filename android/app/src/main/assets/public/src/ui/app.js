@@ -399,12 +399,35 @@
     /* ==================== REVISÃO ESPAÇADA (24h -> 7d -> 30d) ==================== */
     const SRS_INTERVALS_DAYS = [1, 7, 30];
 
+    function isSpacedRepetitionEnabled() {
+      return Boolean(appState && appState.settings && appState.settings.showSpacedRepetition !== false);
+    }
+
     function scheduleNextSpacedReview(audioObj, baseTimestampMs = Date.now()) {
+      if (!audioObj || !isSpacedRepetitionEnabled()) return;
       const currentStage = Number(audioObj.srsStage || 0);
       const nextStage = Math.min(SRS_INTERVALS_DAYS.length, currentStage + 1);
       const daysToAdd = SRS_INTERVALS_DAYS[Math.min(currentStage, SRS_INTERVALS_DAYS.length - 1)];
       audioObj.srsStage = nextStage;
       audioObj.nextReviewAt = new Date(baseTimestampMs + daysToAdd * 24 * 60 * 60 * 1000).toISOString();
+    }
+
+    function handleCompletedAudioSpacedReview(audioObj, baseTimestampMs = Date.now()) {
+      if (!audioObj || !isSpacedRepetitionEnabled()) return false;
+      if (!audioObj.nextReviewAt) {
+        scheduleNextSpacedReview(audioObj, baseTimestampMs);
+        return true;
+      }
+      const dueMs = new Date(audioObj.nextReviewAt).getTime();
+      if (!isNaN(dueMs) && dueMs <= baseTimestampMs) {
+        if ((audioObj.srsStage || 0) >= 3) {
+          audioObj.nextReviewAt = null;
+        } else {
+          scheduleNextSpacedReview(audioObj, baseTimestampMs);
+        }
+        return true;
+      }
+      return false;
     }
 
     function getDueSpacedReviews() {
@@ -1561,11 +1584,9 @@
         audioObj.status = 'completed';
         audioObj.completedAt = new Date().toISOString();
         audioObj.currentTime = 0;
-        // Agenda automaticamente Revisão Espaçada (24h -> 7d -> 30d) sem alterar os ciclos da matéria
-        if (!audioObj.nextReviewAt) {
-          scheduleNextSpacedReview(audioObj);
-        }
-        showToast(`"${audioObj.customName}" concluído! Revisão espaçada agendada.`);
+        // Agenda Revisão Espaçada somente se o usuário manteve o recurso ativado em Ajustes
+        const srsUpdated = handleCompletedAudioSpacedReview(audioObj);
+        showToast(srsUpdated ? `"${audioObj.customName}" concluído! Revisão espaçada agendada.` : `"${audioObj.customName}" concluído!`);
         if (appState.settings && appState.settings.activeRecallEnabled !== false) {
           openActiveRecallModal(audioObj);
         }
@@ -3064,6 +3085,60 @@
         }
       });
 
+      const restoreBackupLabel = document.getElementById('labelRestoreBackupFile');
+      if (restoreBackupLabel) {
+        restoreBackupLabel.addEventListener('click', async (ev) => {
+          if (!isNativeAudioActive()) return;
+          const nativePlugin = getNativeAudioPlugin();
+          if (!nativePlugin || typeof nativePlugin.pickAndValidateBackupZip !== 'function' || typeof nativePlugin.commitStagedBackupRestore !== 'function') {
+            return;
+          }
+          ev.preventDefault();
+          try {
+            showToast('Abrindo seletor de backup .ZIP (modo streaming sem limite de tamanho)...');
+            const valRes = await nativePlugin.pickAndValidateBackupZip();
+            if (!valRes || valRes.cancelled) return;
+            const sum = valRes.summary || {};
+            const mbStr = sum.totalBytes ? ` (${(sum.totalBytes / (1024 * 1024)).toFixed(1)} MB)` : '';
+            const cRes = await openCustomDialog({
+              title: 'Backup Validado — Confirmar Restauração?',
+              message: `Integridade verificada (CRC-32): ${sum.subjectsCount || 0} matéria(s), ${sum.audiosCount || 0} áudio(s) (${sum.binariesCount || 0} binário(s))${mbStr}. Substituir os dados atuais?`,
+              confirmText: 'Sim, Substituir e Restaurar'
+            });
+            if (!cRes.confirmed) {
+              if (typeof nativePlugin.cancelStagedBackupRestore === 'function') {
+                await nativePlugin.cancelStagedBackupRestore().catch(() => {});
+              }
+              return;
+            }
+
+            stopPlaybackAndClear();
+            LocalDB.beginOperationLock('restore');
+            try {
+              const parsedState = JSON.parse(valRes.stateJson);
+              const commitRes = await nativePlugin.commitStagedBackupRestore();
+              if (!commitRes || !commitRes.ok) {
+                throw new Error('Falha ao efetivar arquivos de áudio da restauração.');
+              }
+              const saveRes = await LocalDB.saveState(parsedState);
+              if (saveRes && saveRes.ok === false) {
+                throw new Error(saveRes.error || 'Falha ao salvar estado restaurado.');
+              }
+              appState = Object.assign(StudyEngine.createInitialState(), parsedState);
+              sessionController = null; sessionRecoveryCoordinator = null;
+              applyTheme(appState.settings ? appState.settings.theme : 'dark');
+              selectedLibrarySubjectId = appState.subjects[0] ? appState.subjects[0].id : null;
+              renderAll();
+              showToast(`Backup restaurado em streaming com sucesso (${commitRes.restoredBinariesCount || 0} áudio(s) recuperados)!`);
+            } finally {
+              LocalDB.endOperationLock('restore');
+            }
+          } catch (err) {
+            showToast((err && err.message) ? err.message : 'Erro ao restaurar backup .ZIP.', 'error');
+          }
+        });
+      }
+
       document.getElementById('inputRestoreBackupFile').addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         e.target.value = '';
@@ -3116,6 +3191,12 @@
           return;
         }
 
+        if (isNativeAudioActive()) {
+          const np = getNativeAudioPlugin();
+          if (np && typeof np.clearNativeIntervals === 'function') {
+            await np.clearNativeIntervals({ clearAll: true }).catch(() => {});
+          }
+        }
         appState = restoreRes.restoredState;
         sessionController = null; sessionRecoveryCoordinator = null;
         applyTheme(appState.settings ? appState.settings.theme : 'dark');
@@ -3220,6 +3301,9 @@
           const plugin = getNativeAudioPlugin();
           const ctrl = ensureSessionController();
           try {
+            const previouslyCompletedIds = new Set(
+              (appState.audios || []).filter(a => a && a.status === 'completed').map(a => a.id)
+            );
             const syncOut = await ctrl.syncWithTransactionalAck({
               fetchPendingEventsFn: async () => {
                 const res = await plugin.fetchPendingBackgroundTelemetry();
@@ -3230,6 +3314,15 @@
               acknowledgeNativeEventsFn: async (upToSeqId) => plugin.acknowledgeBackgroundTelemetry({ upToSeqId })
             });
             if (syncOut && (syncOut.processedCount > 0 || syncOut.snapshotApplied)) {
+              let srsChanged = false;
+              if (isSpacedRepetitionEnabled()) {
+                for (const aud of (appState.audios || [])) {
+                  if (aud && aud.status === 'completed' && !previouslyCompletedIds.has(aud.id)) {
+                    if (handleCompletedAudioSpacedReview(aud)) srsChanged = true;
+                  }
+                }
+              }
+              if (srsChanged) await persistAppState();
               syncNativeTimersToUI();
               renderAll();
             }
@@ -3275,7 +3368,7 @@
                 const endedAud = appState.audios.find(a => a.id === out.audioId);
                 if (endedAud) {
                   if (out.isCompleted) {
-                    if (!endedAud.nextReviewAt) scheduleNextSpacedReview(endedAud);
+                    handleCompletedAudioSpacedReview(endedAud);
                     showToast(`"${endedAud.customName}" concluído pelo player nativo!`);
                     const drivingEl = document.getElementById('drivingModeOverlay');
                     const isDrivingOpen = Boolean(drivingEl && !drivingEl.classList.contains('hidden'));

@@ -1477,8 +1477,8 @@
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); flex-wrap:wrap;">
           <div>
-            <strong style="font-size:13px; display:block;">Exibir Revisões Espaçadas (24h/7d/30d)</strong>
-            <span style="font-size:11px; color:var(--text-secondary);">Permite ocultar o bloco de curva do esquecimento se não utilizar.</span>
+            <strong style="font-size:13px; display:block;">Ativar Revisão Espaçada (24h / 7d / 30d)</strong>
+            <span style="font-size:11px; color:var(--text-secondary);">Opcional: quando ativada, agenda revisões automáticas após concluir cada aula (inclusive com tela apagada) e exibe o bloco na tela Início.</span>
           </div>
           <input id="toggleShowSpacedRepetition" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--accent);">
         </div>
@@ -1525,7 +1525,7 @@
           <strong>Intenção do Aplicativo:</strong> Transformar qualquer momento do dia (deslocamentos, treinos, caminhadas e revisões noturnas) em estudo de alto rendimento para concursos públicos e carreiras militares — 100% offline, sem distrações, sem depender de internet e com garantia matemática de que cada áudio só é concluído quando realmente reproduzido integralmente.
         </p>
         <div style="font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;">
-          <strong style="color:var(--text-primary);">Principais Recursos Integrados (v1.0):</strong>
+          <strong style="color:var(--text-primary);">Principais Recursos Integrados (v1.0.9):</strong>
           <span>• Biblioteca tática por matéria com capas personalizadas e importação local offline.</span>
           <span>• Reprodutor inteligente com proteção contra conclusão falsa (~100% contínuo sem lacunas), velocidades 1x–2x, Loop A–B, Marcadores com nota, Temporizador de Sono e Retrocesso Inteligente (-3s).</span>
           <span>• Ciclos independentes por matéria com histórico preservado e Rotina Semanal que nunca apaga pendências na virada dos dias.</span>
@@ -1533,7 +1533,7 @@
           <span>• Contagem regressiva da prova com meta diária, Busca Global instantânea, Caderno de Resumo (.TXT) e Backup Completo (.ZIP).</span>
         </div>
         <div style="padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:11px; color:var(--text-muted);">Versão 1.0 • Arquitetura Offline-First Tática</span>
+          <span style="font-size:11px; color:var(--text-muted);">Versão 1.0.9 • Arquitetura Offline-First Tática</span>
           <span style="font-size:12px; font-weight:800; color:var(--text-primary); letter-spacing:0.08em;">Assinado por: E.C.S.</span>
         </div>
       </div>
@@ -1546,7 +1546,7 @@
         </p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button id="btnExportBackupZip" type="button" class="btn-primary">Exportar Backup (.ZIP)</button>
-          <label for="inputRestoreBackupFile" class="btn-secondary" style="cursor:pointer;">Restaurar Backup (.ZIP / .JSON)</label>
+          <label id="labelRestoreBackupFile" for="inputRestoreBackupFile" class="btn-secondary" style="cursor:pointer;">Restaurar Backup (.ZIP / .JSON)</label>
           <input id="inputRestoreBackupFile" type="file" accept=".zip,.json" class="hidden">
         </div>
       </div>
