@@ -605,6 +605,38 @@
   }
 
   /**
+   * Reconcilia lastInterruption com o progresso real atual do áudio.
+   * - Se a escuta contínua já ultrapassou o ponto antigo de interrupção (+1.5s),
+   *   limpa o registro obsoleto para não exibir avisos antigos como "Interrompido em 00:12".
+   * - Caso contrário, mantém continuousUntilSec sempre atualizado com listenedIntervals.
+   */
+  function reconcileAudioInterruption(audio) {
+    if (!audio || !audio.lastInterruption) return null;
+    if (audio.status === 'completed') {
+      clearAudioInterruption(audio);
+      return null;
+    }
+    const intr = audio.lastInterruption;
+    const stopSec = Number(intr.stoppedAtSec) || 0;
+    if (stopSec <= 0) {
+      clearAudioInterruption(audio);
+      return null;
+    }
+    const prevCont = Number(intr.continuousUntilSec) || 0;
+    const curSec = Number(audio.currentTime) || 0;
+    const liveCont = computeContinuousListenedUntil(audio.listenedIntervals || [], Math.max(stopSec, curSec));
+    const threshold = Math.max(stopSec, prevCont);
+    if (liveCont > threshold + 1.5) {
+      clearAudioInterruption(audio);
+      return null;
+    }
+    if (liveCont !== prevCont) {
+      intr.continuousUntilSec = Number(liveCont.toFixed(3));
+    }
+    return intr;
+  }
+
+  /**
    * Retorna todas as aulas ainda não concluídas que possuem registro de interrupção
    * manual (lastInterruption) ou lacunas internas detectadas em listenedIntervals.
    */
@@ -614,6 +646,7 @@
     const results = [];
     for (const audio of state.audios) {
       if (!audio || audio.status === 'completed') continue;
+      if (audio.lastInterruption) reconcileAudioInterruption(audio);
       const hasInterruption = Boolean(audio.lastInterruption && Number(audio.lastInterruption.stoppedAtSec) > 0);
       const evalRes = evaluateAudioCompletion({
         duration: audio.duration || 0,
@@ -680,6 +713,7 @@
     recordAudioInterruption,
     resolveAudioResumePosition,
     clearAudioInterruption,
+    reconcileAudioInterruption,
     getInterruptedOrGappedAudios,
     getFirstGapInfo
   };

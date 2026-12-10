@@ -214,6 +214,9 @@
             audio.status = StudyEngine.evaluateAudioCompletion({
               duration: audio.duration, currentTime: audio.currentTime, listenedIntervals: audio.listenedIntervals, reachedNaturalEnd: false
             }).status;
+            if (audio.lastInterruption && typeof StudyEngine.reconcileAudioInterruption === 'function') {
+              StudyEngine.reconcileAudioInterruption(audio);
+            }
           }
           outcome = { handled: true, type: 'tick', audioId: audio.id, status: audio.status, currentPositionSec: audio.currentTime, addedUniqueSeconds };
         }
@@ -517,6 +520,9 @@
                 }
               } else {
                 targetAudio.status = evalCheck.status;
+                if (targetAudio.lastInterruption && typeof StudyEngine.reconcileAudioInterruption === 'function') {
+                  StudyEngine.reconcileAudioInterruption(targetAudio);
+                }
               }
             }
           });

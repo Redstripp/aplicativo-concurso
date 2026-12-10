@@ -1508,6 +1508,9 @@
         audioObj.status = StudyEngine.evaluateAudioCompletion({
           duration: audioObj.duration, currentTime: nowTime, listenedIntervals: audioObj.listenedIntervals || [], reachedNaturalEnd: false
         }).status;
+        if (audioObj.lastInterruption && typeof StudyEngine.reconcileAudioInterruption === 'function') {
+          StudyEngine.reconcileAudioInterruption(audioObj);
+        }
       }
       // Execução do Loop A-B (Repete apenas entre Ponto A e Ponto B)
       if (loopPointA !== null && loopPointB !== null && loopPointB > loopPointA && nowTime >= loopPointB) {
@@ -1777,6 +1780,9 @@
           noticeEl.id = 'fullPlayerInterruptionNotice';
           noticeEl.style.cssText = 'margin-top:6px;padding:6px 10px;border-radius:8px;font-size:12px;line-height:1.35;background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);display:none;cursor:pointer;';
           anchorEl.parentNode.insertBefore(noticeEl, anchorEl.nextSibling);
+        }
+        if (audioObj.lastInterruption && typeof StudyEngine.reconcileAudioInterruption === 'function') {
+          StudyEngine.reconcileAudioInterruption(audioObj);
         }
         const intr = (audioObj.status !== 'completed' && audioObj.lastInterruption && Number(audioObj.lastInterruption.stoppedAtSec) > 0)
           ? audioObj.lastInterruption
