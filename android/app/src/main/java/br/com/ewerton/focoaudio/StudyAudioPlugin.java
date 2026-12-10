@@ -78,12 +78,26 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController mediaController;
     private final ExecutorService importExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService playerExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     public void load() {
         super.load();
         StudyAudioMediaService.setTelemetryListener(this);
         ensureMediaController();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        StudyAudioMediaService.setTelemetryListener(null);
+        if (controllerFuture != null) {
+            MediaController.releaseFuture(controllerFuture);
+            controllerFuture = null;
+        }
+        mediaController = null;
+        playerExecutor.shutdownNow();
+        importExecutor.shutdownNow();
+        super.handleOnDestroy();
     }
 
     private void ensureMediaController() {
@@ -604,7 +618,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void play(PluginCall call) {
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -623,7 +637,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void pause(PluginCall call) {
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -636,7 +650,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void stop(PluginCall call) {
         StudyAudioMediaService.clearLoopAB();
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.resolve(new JSObject().put("ok", true)); return; }
             getActivity().runOnUiThread(() -> {
@@ -650,7 +664,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void setPlaybackSpeed(PluginCall call) {
         float rate = call.getFloat("rate", 1.0f);
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -664,7 +678,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     public void setRepeatMode(PluginCall call) {
         String mode = call.getString("mode", "none");
         int media3Repeat = mapRepeatModeToMedia3(mode);
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -738,8 +752,41 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     }
 
     @PluginMethod
+    public void clearNativeIntervals(PluginCall call) {
+        try {
+            Context ctx = getContext().getApplicationContext();
+            boolean clearAll = Boolean.TRUE.equals(call.getBoolean("clearAll", false));
+            if (clearAll) {
+                StudyAudioMediaService.clearAllNativeIntervals(ctx);
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("clearedAll", true);
+                call.resolve(res);
+                return;
+            }
+            JSArray idsArr = call.getArray("audioIds");
+            List<String> ids = new ArrayList<>();
+            if (idsArr != null) {
+                for (int i = 0; i < idsArr.length(); i++) {
+                    String id = idsArr.optString(i, "");
+                    if (id != null && !id.isEmpty()) ids.add(id);
+                }
+            }
+            if (!ids.isEmpty()) {
+                StudyAudioMediaService.clearNativeIntervalsForAudios(ctx, ids);
+            }
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("clearedCount", ids.size());
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Erro ao limpar intervalos nativos: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void getPlaybackSnapshot(PluginCall call) {
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             Bundle timers = StudyAudioMediaService.getTimersSnapshot(getContext());
 
@@ -816,7 +863,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void seekTo(PluginCall call) {
         double positionSec = call.getDouble("positionSec", 0.0);
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -836,7 +883,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
     @PluginMethod
     public void seekRelative(PluginCall call) {
         double deltaSec = call.getDouble("deltaSec", 0.0);
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -849,7 +896,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void skipNext(PluginCall call) {
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {
@@ -863,7 +910,7 @@ public class StudyAudioPlugin extends Plugin implements StudyAudioMediaService.N
 
     @PluginMethod
     public void skipPrevious(PluginCall call) {
-        importExecutor.execute(() -> {
+        playerExecutor.execute(() -> {
             MediaController controller = awaitMediaController(CONTROLLER_CONNECT_TIMEOUT_MS);
             if (controller == null) { call.reject("MEDIA_CONTROLLER_UNAVAILABLE: MediaController indisponível."); return; }
             getActivity().runOnUiThread(() -> {

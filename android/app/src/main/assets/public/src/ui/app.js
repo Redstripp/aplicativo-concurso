@@ -1197,7 +1197,7 @@
             <strong style="font-size:12px;">${escapeHtml(test.title)}</strong>
             <span class="badge ${badgeClass}">${label}</span>
           </div>
-          <p style="font-size:11px; color:var(--text-secondary);">${escapeHtml(test.description)}</p>
+          <p style="font-size:11px; color:var(--text-secondary);">${escapeHtml(test.description || test.objective || test.expectedOutcome || '')}</p>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" data-hw-set="${test.id}::PENDENTE" class="btn-secondary" style="padding:5px 10px; font-size:11px;">Pendente</button>
             <button type="button" data-hw-set="${test.id}::APROVADO_NO_APARELHO" class="btn-primary" style="padding:5px 10px; font-size:11px;">Validado no Celular</button>
@@ -1247,6 +1247,12 @@
         console.warn("Falhas ao remover binários da matéria:", deleteErrors);
         showToast("Aviso: alguns arquivos físicos não puderam ser removidos (" + deleteErrors.length + ").", "warning");
       }
+      if (subAudios.length > 0 && isNativeAudioActive()) {
+        const np = getNativeAudioPlugin();
+        if (np && typeof np.clearNativeIntervals === 'function') {
+          np.clearNativeIntervals({ audioIds: subAudios.map(a => a.id) }).catch(() => {});
+        }
+      }
       appState.audios = appState.audios.filter(a => a.subjectId !== subjectId);
       appState.subjects = appState.subjects.filter(s => s.id !== subjectId);
       Object.keys(appState.routine).forEach(k => { appState.routine[k] = (appState.routine[k] || []).filter(id => id !== subjectId); });
@@ -1273,6 +1279,12 @@
       if (delRes && delRes.ok === false) {
         console.warn("Falha ao excluir arquivo físico:", delRes.error);
         showToast("Aviso: o arquivo físico apresentou erro na exclusão (" + (delRes.error || "erro desconhecido") + ").", "warning");
+      }
+      if (isNativeAudioActive()) {
+        const np = getNativeAudioPlugin();
+        if (np && typeof np.clearNativeIntervals === 'function') {
+          np.clearNativeIntervals({ audioIds: [audioId] }).catch(() => {});
+        }
       }
       appState.audios = appState.audios.filter(a => a.id !== audioId);
       normalizeSubjectAudioOrder(audio.subjectId);
@@ -1304,8 +1316,17 @@
         confirmText: 'Iniciar Novo Ciclo'
       });
       if (!res.confirmed) return;
+      const cycleAudioIds = appState.audios.filter(a => a.subjectId === subjectId).map(a => a.id);
       const outcome = StudyEngine.startNewSubjectCycle(appState, subjectId, true);
-      if (outcome.ok) { await persistAppState(); renderAll(); showToast(`Ciclo #${outcome.newCycleNumber} iniciado!`); }
+      if (outcome.ok) {
+        if (cycleAudioIds.length > 0 && isNativeAudioActive()) {
+          const np = getNativeAudioPlugin();
+          if (np && typeof np.clearNativeIntervals === 'function') {
+            await np.clearNativeIntervals({ audioIds: cycleAudioIds }).catch(() => {});
+          }
+        }
+        await persistAppState(); renderAll(); showToast(`Ciclo #${outcome.newCycleNumber} iniciado!`);
+      }
     }
 
     /* ==================== IMPORTAÇÃO E REPRODUTOR ==================== */
@@ -3110,7 +3131,14 @@
       document.getElementById('btnResetAllAppData').addEventListener('click', async () => {
         const res = await openCustomDialog({ title: 'Apagar Dados Locais?', message: 'Confirma a exclusão de todas as matérias, capas e áudios?', confirmText: 'Apagar Tudo', isDanger: true });
         if (!res.confirmed) return;
-        stopPlaybackAndClear(); await LocalDB.clearAllData();
+        stopPlaybackAndClear();
+        if (isNativeAudioActive()) {
+          const np = getNativeAudioPlugin();
+          if (np && typeof np.clearNativeIntervals === 'function') {
+            await np.clearNativeIntervals({ clearAll: true }).catch(() => {});
+          }
+        }
+        await LocalDB.clearAllData();
         appState = StudyEngine.createInitialState(); sessionController = null; sessionRecoveryCoordinator = null; selectedLibrarySubjectId = null;
         await persistAppState(); renderAll();
       });
@@ -3217,27 +3245,41 @@
       if (isNativeAudioActive()) {
         const nativePlugin = getNativeAudioPlugin();
         if (typeof nativePlugin.addListener === 'function') {
+          let lastTickPersistMs = 0;
+          const TICK_PERSIST_INTERVAL_MS = 5000;
           nativePlugin.addListener('nativeAudioEvent', async (ev) => {
             const ctrl = ensureSessionController();
             const out = ctrl.processTelemetryEvent(ev);
             if (out && out.handled) {
-              const saveRes = await persistAppState();
-              if ((!saveRes || saveRes.ok !== false) && typeof ev.seqId === 'number' && typeof nativePlugin.acknowledgeBackgroundTelemetry === 'function') {
-                nativePlugin.acknowledgeBackgroundTelemetry({ upToSeqId: ev.seqId }).catch((ackErr) => {
-                  console.warn("Falha ao confirmar ACK de telemetria nativa (evento será reconciliado no próximo sync):", ackErr && ackErr.message ? ackErr.message : ackErr);
-                });
+              const isTickOnly = out.type === 'tick';
+              const nowMs = Date.now();
+              const shouldPersistNow = !isTickOnly || (nowMs - lastTickPersistMs >= TICK_PERSIST_INTERVAL_MS);
+              if (shouldPersistNow) {
+                lastTickPersistMs = nowMs;
+                const saveRes = await persistAppState();
+                if ((!saveRes || saveRes.ok !== false) && typeof ev.seqId === 'number' && typeof nativePlugin.acknowledgeBackgroundTelemetry === 'function') {
+                  nativePlugin.acknowledgeBackgroundTelemetry({ upToSeqId: ev.seqId }).catch((ackErr) => {
+                    console.warn("Falha ao confirmar ACK de telemetria nativa (evento será reconciliado no próximo sync):", ackErr && ackErr.message ? ackErr.message : ackErr);
+                  });
+                }
               }
               if (out.type === 'sleepTimerTriggered' || out.type === 'pomodoroPhaseChanged' || out.type === 'loopJump') {
                 syncNativeTimersToUI();
               }
-              renderAll();
+              if (isTickOnly) {
+                renderPlayerUI();
+              } else {
+                renderAll();
+              }
               if (out.type === 'naturalEnded') {
                 const endedAud = appState.audios.find(a => a.id === out.audioId);
                 if (endedAud) {
                   if (out.isCompleted) {
                     if (!endedAud.nextReviewAt) scheduleNextSpacedReview(endedAud);
                     showToast(`"${endedAud.customName}" concluído pelo player nativo!`);
-                    if (appState.settings && appState.settings.activeRecallEnabled !== false) {
+                    const drivingEl = document.getElementById('drivingModeOverlay');
+                    const isDrivingOpen = Boolean(drivingEl && !drivingEl.classList.contains('hidden'));
+                    if (!isDrivingOpen && appState.settings && appState.settings.activeRecallEnabled !== false) {
                       openActiveRecallModal(endedAud);
                     }
                   } else {
@@ -3265,6 +3307,7 @@
           
           window.Capacitor.Plugins.App.addListener('backButton', () => {
             const openModalIds = [
+              'drivingModeOverlay',
               'customDialogModal',
               'activeRecallModal',
               'examTargetModal',

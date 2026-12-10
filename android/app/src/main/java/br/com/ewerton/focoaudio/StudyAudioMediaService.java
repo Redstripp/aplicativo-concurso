@@ -302,6 +302,34 @@ public class StudyAudioMediaService extends MediaSessionService {
         }
     }
 
+    public static void clearNativeIntervalsForAudios(Context ctx, List<String> audioIds) {
+        if (ctx == null || audioIds == null || audioIds.isEmpty()) return;
+        synchronized (TELEMETRY_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+                JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
+                boolean changed = false;
+                for (String audioId : audioIds) {
+                    if (audioId != null && !audioId.isEmpty() && root.has(audioId)) {
+                        root.remove(audioId);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    prefs.edit().putString(KEY_NATIVE_INTERVALS_JSON, root.toString()).commit();
+                }
+            } catch (JSONException ignored) {}
+        }
+    }
+
+    public static void clearAllNativeIntervals(Context ctx) {
+        if (ctx == null) return;
+        synchronized (TELEMETRY_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
+            prefs.edit().putString(KEY_NATIVE_INTERVALS_JSON, "{}").commit();
+        }
+    }
+
     private void persistOfflineTelemetryEvent(JSONObject data, boolean forceSyncCommit) {
         synchronized (TELEMETRY_LOCK) {
         try {
@@ -962,9 +990,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                         sleepTimerMode = "off";
                         sleepTimerExpiresAtMs = 0L;
                         persistTimersState(StudyAudioMediaService.this);
-                        if (telemetryListener != null) {
-                            telemetryListener.onNativeTimerEvent("sleepTimerTriggered", currentActiveAudioId, Math.max(endedPosSec, endedDurSec), "off", 0L);
-                        }
+                        emitTimerEvent("sleepTimerTriggered", currentActiveAudioId, Math.max(endedPosSec, endedDurSec), "off", 0L);
                     }
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && currentActiveAudioId != null) {
                     saveTrackPositionSec(currentActiveAudioId, lastRecordedPositionSec);
@@ -1033,9 +1059,7 @@ public class StudyAudioMediaService extends MediaSessionService {
                         sleepTimerMode = "off";
                         sleepTimerExpiresAtMs = 0L;
                         persistTimersState(StudyAudioMediaService.this);
-                        if (telemetryListener != null) {
-                            telemetryListener.onNativeTimerEvent("sleepTimerTriggered", currentActiveAudioId, finalPosSec, "off", 0L);
-                        }
+                        emitTimerEvent("sleepTimerTriggered", currentActiveAudioId, finalPosSec, "off", 0L);
                     }
                 }
             }
