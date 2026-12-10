@@ -334,6 +334,21 @@
     });
   }
 
+  function serializeStateForLocalStorageMirror(state) {
+    if (!state || typeof state !== 'object') return JSON.stringify(state);
+    const stripDataUrl = (val) => (typeof val === 'string' && val.startsWith('data:') ? null : val);
+    const mirror = {
+      ...state,
+      subjects: Array.isArray(state.subjects)
+        ? state.subjects.map((s) => (s && typeof s === 'object' ? { ...s, coverImage: stripDataUrl(s.coverImage) } : s))
+        : state.subjects,
+      audios: Array.isArray(state.audios)
+        ? state.audios.map((a) => (a && typeof a === 'object' ? { ...a, coverImage: stripDataUrl(a.coverImage) } : a))
+        : state.audios
+    };
+    return JSON.stringify(mirror);
+  }
+
   async function saveState(state, options = {}) {
     const requireDurable = Boolean(options && options.requireDurable);
     const serializedState = JSON.stringify(state);
@@ -346,7 +361,7 @@
           tx.oncomplete = () => {
             try {
               if (typeof localStorage !== 'undefined') {
-                localStorage.setItem(FALLBACK_LS_KEY, serializedState);
+                localStorage.setItem(FALLBACK_LS_KEY, serializeStateForLocalStorageMirror(state));
               }
             } catch (e) {}
             memoryState = JSON.parse(serializedState);
@@ -368,13 +383,19 @@
       });
     }
 
-    try {
-      if (typeof localStorage !== 'undefined') {
+    if (typeof localStorage !== 'undefined') {
+      try {
         localStorage.setItem(FALLBACK_LS_KEY, serializedState);
         memoryState = JSON.parse(serializedState);
         return { ok: true, durable: true, isPersistent: true, backend: 'localstorage_fallback' };
+      } catch (e) {
+        try {
+          localStorage.setItem(FALLBACK_LS_KEY, serializeStateForLocalStorageMirror(state));
+          memoryState = JSON.parse(serializedState);
+          return { ok: true, durable: true, isPersistent: true, backend: 'localstorage_fallback_light' };
+        } catch (e2) {}
       }
-    } catch (e) {}
+    }
 
     if (allowMemoryFallbackForTests && !requireDurable) {
       memoryState = JSON.parse(JSON.stringify(state));
@@ -971,6 +992,7 @@
     setSimulatedQuotaLimitForTests,
     openDB,
     saveState,
+    serializeStateForLocalStorageMirror,
     loadState,
     saveAudioBlob,
     getAudioBlob,

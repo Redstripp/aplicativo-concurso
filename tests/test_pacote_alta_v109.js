@@ -55,8 +55,9 @@ runTest('V109-04', 'Revisão Espaçada opcional controlada nas Configurações +
 
 runTest('V109-05', 'UTC correto no backup streaming e versão atualizada para 1.0.9 (versionCode 9)', () => {
   assert.ok(pluginSrc.includes('TimeZone.getTimeZone("UTC")'));
-  assert.ok(gradleSrc.includes('versionCode 9') && gradleSrc.includes('versionName "1.0.9"'));
-  assert.ok(htmlSrc.includes('Versão 1.0.9'));
+  const vcMatch = gradleSrc.match(/versionCode\s+(\d+)/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 9);
+  assert.ok(/Versão\s+1\.0\.(9|\d{2,})/.test(htmlSrc));
 });
 
 console.log('\nResumo: ' + passed + ' aprovado(s), ' + failed + ' falha(s).');

@@ -837,7 +837,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)) 16px;
     }
     .modal-box {
       background: var(--bg-elevated);
@@ -1262,7 +1262,7 @@
       </div>
 
       <!-- Card Continuar de Onde Parou -->
-      <div id="homeResumeCard" class="card hidden" style="border-color: rgba(29,185,84,0.35); background: var(--accent-soft);">
+      <div id="homeResumeCard" class="card hidden" style="border-color: var(--border-subtle); background: var(--accent-soft);">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
             <div id="homeResumeCoverThumb" class="thumb-sm" style="background:#27272a; color:#f4f4f5;">▶</div>
@@ -1525,7 +1525,7 @@
           <strong>Intenção do Aplicativo:</strong> Transformar qualquer momento do dia (deslocamentos, treinos, caminhadas e revisões noturnas) em estudo de alto rendimento para concursos públicos e carreiras militares — 100% offline, sem distrações, sem depender de internet e com garantia matemática de que cada áudio só é concluído quando realmente reproduzido integralmente.
         </p>
         <div style="font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;">
-          <strong style="color:var(--text-primary);">Principais Recursos Integrados (v1.0.9):</strong>
+          <strong style="color:var(--text-primary);">Principais Recursos Integrados (v1.0.10):</strong>
           <span>• Biblioteca tática por matéria com capas personalizadas e importação local offline.</span>
           <span>• Reprodutor inteligente com proteção contra conclusão falsa (~100% contínuo sem lacunas), velocidades 1x–2x, Loop A–B, Marcadores com nota, Temporizador de Sono e Retrocesso Inteligente (-3s).</span>
           <span>• Ciclos independentes por matéria com histórico preservado e Rotina Semanal que nunca apaga pendências na virada dos dias.</span>
@@ -1533,7 +1533,7 @@
           <span>• Contagem regressiva da prova com meta diária, Busca Global instantânea, Caderno de Resumo (.TXT) e Backup Completo (.ZIP).</span>
         </div>
         <div style="padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:11px; color:var(--text-muted);">Versão 1.0.9 • Arquitetura Offline-First Tática</span>
+          <span style="font-size:11px; color:var(--text-muted);">Versão 1.0.10 • Arquitetura Offline-First Tática</span>
           <span style="font-size:12px; font-weight:800; color:var(--text-primary); letter-spacing:0.08em;">Assinado por: E.C.S.</span>
         </div>
       </div>
@@ -1732,7 +1732,7 @@
             <strong style="color:#eab308;">POMODORO:</strong>
             <span id="pomodoroStatusText" style="color:#f4f4f5; font-family:monospace; font-weight:700;">Desligado</span>
           </div>
-          <div style="display:flex; gap:4px; shrink:0;">
+          <div style="display:flex; gap:4px; flex-shrink:0;">
             <button id="btnPomo25" type="button" class="btn-tactical-chip" style="padding:4px 7px;">25/5</button>
             <button id="btnPomo50" type="button" class="btn-tactical-chip" style="padding:4px 7px;">50/10</button>
             <button id="btnPomoStop" type="button" class="btn-tactical-chip" style="padding:4px 7px;">Off</button>

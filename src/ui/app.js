@@ -930,8 +930,8 @@
             </div>
             <div class="track-actions">
               <button type="button" data-cover-audio="${escapeHtml(audio.id)}" title="Imagem de Capa do Áudio" class="btn-mini-action">🖼</button>
-              <button type="button" data-move-up="${escapeHtml(audio.id)}" title="Subir" class="btn-mini-action" ${idx === 0 ? 'disabled' : ''}>↑</button>
-              <button type="button" data-move-down="${escapeHtml(audio.id)}" title="Descer" class="btn-mini-action" ${idx === prog.audios.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" data-move-up="${escapeHtml(audio.id)}" title="${libraryDifficultyFilter !== 'all' ? 'Desative o filtro de prioridade para reordenar' : 'Subir'}" class="btn-mini-action" ${(libraryDifficultyFilter !== 'all' || idx === 0) ? 'disabled' : ''}>↑</button>
+              <button type="button" data-move-down="${escapeHtml(audio.id)}" title="${libraryDifficultyFilter !== 'all' ? 'Desative o filtro de prioridade para reordenar' : 'Descer'}" class="btn-mini-action" ${(libraryDifficultyFilter !== 'all' || idx === filteredAudios.length - 1) ? 'disabled' : ''}>↓</button>
               <button type="button" data-rename-audio="${escapeHtml(audio.id)}" title="Renomear" class="btn-mini-action">✎</button>
               <button type="button" data-delete-audio="${escapeHtml(audio.id)}" title="Excluir" class="btn-mini-action" style="color:var(--danger);">✕</button>
             </div>
@@ -2560,7 +2560,7 @@
               fileSize: Number(it.fileSize) || 0,
               duration: Number(it.duration) || 0,
               contentHash: it.contentHash || ''
-            }));
+            })).sort((a, b) => String(a.customName || a.originalFileName || '').localeCompare(String(b.customName || b.originalFileName || ''), 'pt-BR', { numeric: true, sensitivity: 'base' }));
 
             if (pendingImportFiles.length === 0) {
               document.getElementById('importSelectedCountText').textContent = failedList.length > 0
@@ -2638,6 +2638,7 @@
           previewEl.classList.add('hidden');
           return;
         }
+        pendingImportFiles.sort((a, b) => String(a.customName || a.originalFileName || '').localeCompare(String(b.customName || b.originalFileName || ''), 'pt-BR', { numeric: true, sensitivity: 'base' }));
         renderPendingImportPreviewList();
       });
 

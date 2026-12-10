@@ -34,6 +34,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * StudyAudioMediaService.java
@@ -220,6 +223,11 @@ public class StudyAudioMediaService extends MediaSessionService {
         return out;
     }
 
+    // Executor single-thread para persistência assíncrona dos ticks de 500ms fora da Main Thread,
+    // preservando ordem cronológica e protegido por geração atômica contra ressuscitação pós-limpeza.
+    private static final ExecutorService NATIVE_INTERVAL_IO_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final AtomicLong NATIVE_INTERVAL_GENERATION = new AtomicLong(0L);
+
     public static void recordNativeInterval(
             Context ctx,
             String audioId,
@@ -230,19 +238,48 @@ public class StudyAudioMediaService extends MediaSessionService {
             boolean forceCommit
     ) {
         if (ctx == null || audioId == null || audioId.isEmpty()) return;
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if (forceCommit) {
+            recordNativeIntervalSync(appCtx, audioId, startSec, endSec, exoDurationSec, naturalEnded, true, -1L);
+            return;
+        }
+        final long capturedGen = NATIVE_INTERVAL_GENERATION.get();
+        NATIVE_INTERVAL_IO_EXECUTOR.execute(() ->
+            recordNativeIntervalSync(appCtx, audioId, startSec, endSec, exoDurationSec, naturalEnded, false, capturedGen)
+        );
+    }
+
+    private static void recordNativeIntervalSync(
+            Context ctx,
+            String audioId,
+            double startSec,
+            double endSec,
+            double exoDurationSec,
+            boolean naturalEnded,
+            boolean forceCommit,
+            long expectedGeneration
+    ) {
         synchronized (TELEMETRY_LOCK) {
+            if (!forceCommit && expectedGeneration >= 0L && NATIVE_INTERVAL_GENERATION.get() != expectedGeneration) {
+                return;
+            }
             try {
                 SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
                 JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
                 JSONObject entry = root.optJSONObject(audioId);
-                if (entry == null) {
+                boolean isNewEntry = (entry == null);
+                if (isNewEntry) {
                     entry = new JSONObject();
                 }
                 JSONArray existing = entry.optJSONArray("intervals");
                 JSONArray updated = mergeIntervalsNative(existing, startSec, endSec);
                 entry.put("intervals", updated);
                 if (endSec > 0.0) {
-                    entry.put("lastPositionSec", Math.round(endSec * 1000.0) / 1000.0);
+                    double roundedEnd = Math.round(endSec * 1000.0) / 1000.0;
+                    double prevPos = entry.optDouble("lastPositionSec", 0.0);
+                    if (forceCommit || isNewEntry || roundedEnd >= prevPos) {
+                        entry.put("lastPositionSec", roundedEnd);
+                    }
                 }
                 if (exoDurationSec > 0.0) {
                     entry.put("exoDurationSec", Math.round(exoDurationSec * 1000.0) / 1000.0);
@@ -291,6 +328,7 @@ public class StudyAudioMediaService extends MediaSessionService {
     public static void clearNativeIntervalsForAudio(Context ctx, String audioId) {
         if (ctx == null || audioId == null || audioId.isEmpty()) return;
         synchronized (TELEMETRY_LOCK) {
+            NATIVE_INTERVAL_GENERATION.incrementAndGet();
             try {
                 SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
                 JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
@@ -305,6 +343,7 @@ public class StudyAudioMediaService extends MediaSessionService {
     public static void clearNativeIntervalsForAudios(Context ctx, List<String> audioIds) {
         if (ctx == null || audioIds == null || audioIds.isEmpty()) return;
         synchronized (TELEMETRY_LOCK) {
+            NATIVE_INTERVAL_GENERATION.incrementAndGet();
             try {
                 SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
                 JSONObject root = new JSONObject(prefs.getString(KEY_NATIVE_INTERVALS_JSON, "{}"));
@@ -325,6 +364,7 @@ public class StudyAudioMediaService extends MediaSessionService {
     public static void clearAllNativeIntervals(Context ctx) {
         if (ctx == null) return;
         synchronized (TELEMETRY_LOCK) {
+            NATIVE_INTERVAL_GENERATION.incrementAndGet();
             SharedPreferences prefs = ctx.getSharedPreferences(NATIVE_INTERVALS_PREFS, Context.MODE_PRIVATE);
             prefs.edit().putString(KEY_NATIVE_INTERVALS_JSON, "{}").commit();
         }

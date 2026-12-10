@@ -302,15 +302,41 @@
 
           let nextTrackId = null;
           if (state.playbackState.autoPlayNext) {
-            const subjectAudios = state.audios.filter(a => a.subjectId === audio.subjectId).sort((a, b) => a.order - b.order);
-            const idx = subjectAudios.findIndex(a => a.id === audio.id);
-            if (idx !== -1 && idx + 1 < subjectAudios.length) {
-              nextTrackId = subjectAudios[idx + 1].id;
-              state.playbackState.activeAudioId = nextTrackId;
-              state.playbackState.currentTime = 0;
-              state.playbackState.isPlaying = true;
+            const interQueue = Array.isArray(state.playbackState.interleavedQueueIds)
+              ? state.playbackState.interleavedQueueIds
+              : [];
+            const interIdx = interQueue.length > 0 ? interQueue.indexOf(audio.id) : -1;
+            if (interIdx !== -1) {
+              let foundNext = null;
+              for (let k = interIdx + 1; k < interQueue.length; k++) {
+                const candidate = state.audios.find(a => a.id === interQueue[k]);
+                if (candidate) {
+                  foundNext = candidate;
+                  break;
+                }
+              }
+              if (foundNext) {
+                nextTrackId = foundNext.id;
+                state.playbackState.activeAudioId = nextTrackId;
+                if (foundNext.subjectId) {
+                  state.playbackState.activeSubjectId = foundNext.subjectId;
+                }
+                state.playbackState.currentTime = 0;
+                state.playbackState.isPlaying = true;
+              } else {
+                state.playbackState.isPlaying = false;
+              }
             } else {
-              state.playbackState.isPlaying = false;
+              const subjectAudios = state.audios.filter(a => a.subjectId === audio.subjectId).sort((a, b) => a.order - b.order);
+              const idx = subjectAudios.findIndex(a => a.id === audio.id);
+              if (idx !== -1 && idx + 1 < subjectAudios.length) {
+                nextTrackId = subjectAudios[idx + 1].id;
+                state.playbackState.activeAudioId = nextTrackId;
+                state.playbackState.currentTime = 0;
+                state.playbackState.isPlaying = true;
+              } else {
+                state.playbackState.isPlaying = false;
+              }
             }
           }
 
